@@ -2,7 +2,7 @@ import { Injectable } from "@angular/core";
 import { HttpClient } from "@angular/common/http";
 import { Observable } from "rxjs";
 import { environment } from "../../../environments/environment";
-import { User, Resource, VisitType, VisitStatus, Location, Customer } from "../../shared/models/admin.model";
+import { User, Resource, VisitType, VisitStatus, Location, Customer, ExternalProvider, ReminderTemplate, SupportedLanguage } from "../../shared/models/admin.model";
 
 @Injectable({ providedIn: "root" })
 export class AdminService {
@@ -44,4 +44,31 @@ export class AdminService {
   getCustomer(id: number):             Observable<Customer>    { return this.http.get<Customer>(`${this.base}/customers/${id}`); }
   createCustomer(c: any):              Observable<Customer>    { return this.http.post<Customer>(`${this.base}/customers`, c); }
   updateCustomer(id: number, c: any):  Observable<Customer>    { return this.http.put<Customer>(`${this.base}/customers/${id}`, c); }
+  getCustomerPicture(id: number):      Observable<{ pictureData: string | null }> {
+    return this.http.get<{ pictureData: string | null }>(`${this.base}/customers/${id}/picture`);
+  }
+  updateCustomerPicture(id: number, pictureData: string | null): Observable<void> {
+    return this.http.put<void>(`${this.base}/customers/${id}/picture`, { pictureData });
+  }
+
+  // ── Reminder System & Providers ───────────────────────────
+  getSupportedLanguages():             Observable<SupportedLanguage[]> {
+    return this.http.get<SupportedLanguage[]>(`${this.base}/reminders/languages`);
+  }
+  getProviders():                      Observable<ExternalProvider[]> {
+    return this.http.get<ExternalProvider[]>(`${this.base}/reminders/providers`);
+  }
+  saveProvider(p: ExternalProvider):   Observable<ExternalProvider> {
+    return this.http.post<ExternalProvider>(`${this.base}/reminders/providers`, p);
+  }
+  getReminderTemplates():              Observable<ReminderTemplate[]> {
+    return this.http.get<ReminderTemplate[]>(`${this.base}/reminders/templates`);
+  }
+  saveReminderTemplate(t: ReminderTemplate): Observable<ReminderTemplate> {
+    return this.http.post<ReminderTemplate>(`${this.base}/reminders/templates`, t);
+  }
+  deleteReminderTemplate(id: number):  Observable<void> {
+    return this.http.delete<void>(`${this.base}/reminders/templates/${id}`);
+  }
 }
+

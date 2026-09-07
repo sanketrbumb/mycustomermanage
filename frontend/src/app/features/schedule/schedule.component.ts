@@ -781,6 +781,7 @@ export class ScheduleComponent implements OnInit, OnDestroy {
         activeStaff:     this.activeStaff(),
         allStaff:        this.state.allUsers(),
         locations:       this.state.locations(),
+        refreshSchedule: () => this.loadSchedule(),
       },
       disableClose: true,
     }).afterClosed().subscribe(saved => { if (saved) this.loadSchedule(); });
@@ -802,6 +803,7 @@ export class ScheduleComponent implements OnInit, OnDestroy {
         activeStaff:     this.activeStaff(),
         allStaff:        this.state.allUsers(),
         locations:       this.state.locations(),
+        refreshSchedule: () => this.loadWeekSchedule(),
       },
       disableClose: true,
     }).afterClosed().subscribe(saved => { if (saved) this.loadWeekSchedule(); });

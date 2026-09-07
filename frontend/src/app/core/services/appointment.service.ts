@@ -31,4 +31,8 @@ export class AppointmentService {
   cancel(id: number): Observable<void> {
     return this.http.delete<void>(`${this.base}/${id}`);
   }
+
+  get(id: number): Observable<Appointment> {
+    return this.http.get<Appointment>(`${this.base}/${id}`);
+  }
 }

@@ -78,5 +78,36 @@ export interface Customer {
   emergencyPhone?: string;
   allergies?: string;
   consentOnFile: boolean;
+  optInEmail?: boolean;
+  optInSms?: boolean;
+  preferredLanguage?: string;
   active: boolean;
 }
+
+export interface SupportedLanguage {
+  code: string;
+  name: string;
+}
+
+export interface ExternalProvider {
+  id?: number;
+  tenantId?: string;
+  providerType: "EMAIL" | "SMS";
+  providerName: string;
+  configJson: string;
+  active: boolean;
+}
+
+export interface ReminderTemplate {
+  id?: number;
+  tenantId?: string;
+  name: string;
+  channel: "EMAIL" | "SMS";
+  languageCode: string;
+  subject?: string;
+  body: string;
+  timingValue?: number;
+  timingUnit?: "MINUTES" | "HOURS" | "DAYS" | "WEEKS" | string;
+  active: boolean;
+}
+

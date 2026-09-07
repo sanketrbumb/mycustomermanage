@@ -532,7 +532,6 @@ export class PaymentFormComponent implements OnInit {
 
   // ── Customer autocomplete ─────────────────────────────────────
   onAddCustSearch() {
-    if (this.addCustSearch.length < 2) { this.addCustResults.set([]); return; }
     this.adminSvc.searchCustomers(this.addCustSearch)
         .subscribe(c => this.addCustResults.set(c));
     this.showAddCustDrop.set(true);

@@ -70,7 +70,7 @@ import { environment } from "../../../environments/environment";
                 <input class="form-control" [formControl]="customerSearch"
                        placeholder="Type name, phone, email, or DOB (YYYY-MM-DD)…"
                        autocomplete="off"
-                       (focus)="showCustomerDrop.set(true)"
+                       (focus)="onCustFocus()"
                        (blur)="onCustomerBlur()"/>
                 @if (showCustomerDrop() && customerResults().length) {
                   <div class="ac-dropdown">
@@ -333,13 +333,11 @@ export class AppointmentDialogComponent implements OnInit {
   }
 
   private setupSearches() {
-    // Customer search with 250ms debounce — much faster UX
+    // Customer search with 250ms debounce — instant lookup on 1+ chars or empty focus
     this.customerSearch.valueChanges.pipe(
       debounceTime(250),
       distinctUntilChanged(),
-      switchMap(q => q && q.length > 1
-        ? this.http.get<Customer[]>(`${environment.apiUrl}/customers?q=${encodeURIComponent(q)}`)
-        : of([]))
+      switchMap(q => this.http.get<Customer[]>(`${environment.apiUrl}/customers?q=${encodeURIComponent(q || '')}`))
     ).subscribe(r => { this.customerResults.set(r); if (r.length) this.showCustomerDrop.set(true); });
 
     // Location filter — instant from loaded list
@@ -587,6 +585,11 @@ export class AppointmentDialogComponent implements OnInit {
   }
 
   // ── Customer ──────────────────────────────────────────────────
+  onCustFocus() {
+    this.showCustomerDrop.set(true);
+    this.http.get<Customer[]>(`${environment.apiUrl}/customers?q=${encodeURIComponent(this.customerSearch.value || '')}`)
+      .subscribe(r => this.customerResults.set(r));
+  }
   onCustomerBlur() { setTimeout(() => this.showCustomerDrop.set(false), 200); }
   selectCustomer(c: Customer) {
     this.selectedCustomer.set(c);
@@ -683,13 +686,8 @@ export class AppointmentDialogComponent implements OnInit {
                 // Give the freshly-opened instance its paid state —
                 // safe because afterOpened fires after construction.
                 reopened.componentInstance.paidAmount.set(result.amount);
+                if (this.data.refreshSchedule) this.data.refreshSchedule();
               }
-              // Note: the schedule grid refresh was already triggered by
-              // this.dialogRef.close(true) above when we closed the
-              // original dialog instance — the reopened dialog's own
-              // afterClosed (handled by whoever opened IT, i.e. the
-              // schedule component never sees this nested reopen) doesn't
-              // need to re-signal anything here.
             }, 200);
           });
         }, 200);
@@ -721,7 +719,7 @@ export class AppointmentDialogComponent implements OnInit {
 
   openVisitNotes() {
     this.saveThenOpen("Visit Notes", appt => {
-      this.dialog.open(VisitNotesDialogComponent, {
+      const ref = this.dialog.open(VisitNotesDialogComponent, {
         width: "820px",
         maxHeight: "90vh",
         data: {
@@ -730,6 +728,28 @@ export class AppointmentDialogComponent implements OnInit {
           apptDate:         appt.apptDate,
         },
         disableClose: true,
+      });
+
+      ref.afterClosed().subscribe(saved => {
+        setTimeout(() => {
+          if (saved) {
+            this.apptSvc.get(appt.id).subscribe(updatedAppt => {
+              console.log("Reopening AppointmentDialogComponent with updatedAppt:", updatedAppt);
+              this.dialog.open(AppointmentDialogComponent, {
+                width: "720px",
+                data: { ...this.data, appointment: updatedAppt },
+                disableClose: true,
+              });
+              if (this.data.refreshSchedule) this.data.refreshSchedule();
+            });
+          } else {
+            this.dialog.open(AppointmentDialogComponent, {
+              width: "720px",
+              data: { ...this.data, appointment: appt },
+              disableClose: true,
+            });
+          }
+        }, 200);
       });
     });
   }
@@ -901,6 +921,9 @@ export class AppointmentDialogComponent implements OnInit {
           this.snack.open("Appointment saved.", "×", { duration: 2500 });
         }
         this.dialogRef.close(true);
+        if (this.data.refreshSchedule) {
+          this.data.refreshSchedule();
+        }
       },
       error: e  => {
         this.saving.set(false);

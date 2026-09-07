@@ -7,6 +7,8 @@ import { MatSnackBar, MatSnackBarModule } from "@angular/material/snack-bar";
 import { environment } from "../../../../environments/environment";
 import { AuthService } from "../../../core/services/auth.service";
 import { NavLabelService } from "../../../core/services/nav-label.service";
+import { AdminService } from "../../../core/services/admin.service";
+import { ExternalProvider, ReminderTemplate, SupportedLanguage } from "../../../shared/models/admin.model";
 
 /** All customisable nav routes with built-in defaults */
 const NAV_DEFAULTS = [
@@ -51,6 +53,12 @@ const NAV_DEFAULTS = [
             🏷️ Menu Labels
           </button>
         }
+        <button class="tab-btn" [class.active]="tab() === 'providers'" (click)="openProvidersTab()">
+          ✉️ Email/SMS Providers
+        </button>
+        <button class="tab-btn" [class.active]="tab() === 'templates'" (click)="openTemplatesTab()">
+          📋 Reminder Templates
+        </button>
       </div>
 
       <!-- ── Tab: General ─────────────────────────────────────────────── -->
@@ -166,6 +174,254 @@ const NAV_DEFAULTS = [
           }
         </div>
       }
+
+      <!-- ── Tab: Email / SMS Providers ─────────────────────────────────── -->
+      @if (tab() === 'providers') {
+        <div class="card" style="padding:24px;margin-top:16px;">
+          <p style="font-size:13px;color:var(--ink-light);margin-bottom:20px;">
+            Link external email service providers (SMTP/SendGrid) or SMS gateways (Twilio/AWS SNS) to send bulk automated appointment reminders.
+          </p>
+
+          <!-- Email Provider Section -->
+          <h4 class="sect">📧 External Email Service Provider</h4>
+          <div class="g2">
+            <div class="form-group">
+              <label class="form-label">Provider Type / Name</label>
+              <select class="form-control" [(ngModel)]="emailProvider.providerName">
+                <option value="SMTP">SMTP Server</option>
+                <option value="SendGrid">SendGrid API</option>
+                <option value="AWS SES">AWS SES</option>
+                <option value="Mailgun">Mailgun API</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">From / Sender Email Address</label>
+              <input class="form-control" [(ngModel)]="emailConfig.fromEmail" placeholder="reminders@yourpractice.com" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">SMTP Host / Server</label>
+              <input class="form-control" [(ngModel)]="emailConfig.host" placeholder="smtp.mailprovider.com" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">SMTP Port</label>
+              <input type="number" class="form-control" [(ngModel)]="emailConfig.port" placeholder="587" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Username / API Key</label>
+              <input class="form-control" [(ngModel)]="emailConfig.username" placeholder="api-key or username" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Password / Secret</label>
+              <input type="password" class="form-control" [(ngModel)]="emailConfig.password" placeholder="••••••••••••" />
+            </div>
+          </div>
+
+          <div style="margin-top:16px;display:flex;justify-content:space-between;align-items:center;">
+            <label class="checkbox-label" style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
+              <input type="checkbox" [(ngModel)]="emailProvider.active" />
+              <span>Enable Email Service Provider</span>
+            </label>
+            <button class="btn btn-primary" (click)="saveEmailProvider()" [disabled]="savingProvider() === 'EMAIL'">
+              {{ savingProvider() === 'EMAIL' ? "Saving…" : "Save Email Provider" }}
+            </button>
+          </div>
+
+          <hr style="margin:24px 0;border:0;border-top:1px solid var(--stone-mid);" />
+
+          <!-- SMS Provider Section -->
+          <h4 class="sect">💬 External SMS Text Service Provider</h4>
+          <div class="g2">
+            <div class="form-group">
+              <label class="form-label">Provider Name</label>
+              <select class="form-control" [(ngModel)]="smsProvider.providerName">
+                <option value="Twilio">Twilio</option>
+                <option value="AWS SNS">AWS SNS</option>
+                <option value="Plivo">Plivo</option>
+                <option value="Custom HTTP">Custom HTTP Gateway</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Account SID / Key ID</label>
+              <input class="form-control" [(ngModel)]="smsConfig.accountSid" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxx" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Auth Token / Secret Key</label>
+              <input type="password" class="form-control" [(ngModel)]="smsConfig.authToken" placeholder="••••••••••••" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">From Phone Number / Sender ID</label>
+              <input class="form-control" [(ngModel)]="smsConfig.fromNumber" placeholder="+18005550199" />
+            </div>
+          </div>
+
+          <div style="margin-top:16px;display:flex;justify-content:space-between;align-items:center;">
+            <label class="checkbox-label" style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
+              <input type="checkbox" [(ngModel)]="smsProvider.active" />
+              <span>Enable SMS Service Provider</span>
+            </label>
+            <button class="btn btn-primary" (click)="saveSmsProvider()" [disabled]="savingProvider() === 'SMS'">
+              {{ savingProvider() === 'SMS' ? "Saving…" : "Save SMS Provider" }}
+            </button>
+          </div>
+        </div>
+      }
+
+      <!-- ── Tab: Reminder Templates ────────────────────────────────────── -->
+      @if (tab() === 'templates') {
+        <div class="card" style="padding:24px;margin-top:16px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+            <div>
+              <h4 class="sect" style="margin:0;">Multilingual Appointment Reminder Templates</h4>
+              <p style="font-size:12px;color:var(--ink-light);margin-top:4px;">
+                Create and manage reminder templates in multiple languages (English, Spanish, etc.) fetched from backend.
+              </p>
+            </div>
+            <button class="btn btn-primary" (click)="openTemplateModal()">+ Create Template</button>
+          </div>
+
+          <table class="crm-table">
+            <thead>
+              <tr>
+                <th>Template Name</th>
+                <th>Channel</th>
+                <th>Language</th>
+                <th>Schedule Timing</th>
+                <th>Subject / Content Preview</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (t of templates(); track t.id) {
+                <tr>
+                  <td><strong>{{ t.name }}</strong></td>
+                  <td>
+                    <span class="badge" [ngClass]="t.channel === 'EMAIL' ? 'badge-info' : 'badge-success'">
+                      {{ t.channel === 'EMAIL' ? '📧 Email' : '💬 SMS' }}
+                    </span>
+                  </td>
+                  <td>
+                    <span class="badge" style="background:#e0e7ff;color:#3730a3;">
+                      {{ getLanguageName(t.languageCode) }} ({{ t.languageCode }})
+                    </span>
+                  </td>
+                  <td>
+                    <span class="badge" style="background:#fef3c7;color:#92400e;">
+                      ⏰ {{ formatTiming(t) }}
+                    </span>
+                  </td>
+                  <td style="max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                    @if (t.subject) {
+                      <strong>[{{ t.subject }}]</strong>
+                    }
+                    {{ t.body }}
+                  </td>
+                  <td>
+                    <span class="badge" [ngClass]="t.active ? 'badge-success' : 'badge-danger'">
+                      {{ t.active ? 'Active' : 'Inactive' }}
+                    </span>
+                  </td>
+                  <td>
+                    <button class="btn btn-ghost btn-sm btn-icon" (click)="openTemplateModal(t)">✏️</button>
+                    <button class="btn btn-ghost btn-sm btn-icon" (click)="deleteTemplate(t)" style="color:var(--danger);">🗑️</button>
+                  </td>
+                </tr>
+              }
+              @if (!templates().length) {
+                <tr>
+                  <td colspan="7" style="text-align:center;padding:32px;color:var(--ink-light);">
+                    No reminder templates created yet. Click "+ Create Template" to add one.
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+
+      <!-- ── Template Edit Modal ────────────────────────────────────────── -->
+      @if (showTemplateModal()) {
+        <div class="crm-overlay" (click)="closeTemplateModal()">
+          <div class="card" style="width:min(600px, 94vw);padding:24px;background:#fff;" (click)="$event.stopPropagation()">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;border-bottom:1px solid var(--stone-mid);padding-bottom:10px;">
+              <h3 style="margin:0;font-size:18px;color:var(--jade);">
+                {{ editingTemplate() ? "Edit Reminder Template" : "New Reminder Template" }}
+              </h3>
+              <button class="close-btn" (click)="closeTemplateModal()" style="border:none;background:none;font-size:18px;cursor:pointer;">✕</button>
+            </div>
+
+            <div class="g2">
+              <div class="form-group" style="grid-column:1/-1;">
+                <label class="form-label">Template Name *</label>
+                <input class="form-control" [(ngModel)]="templateForm.name" placeholder="e.g. 24-Hour Appointment Reminder" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Communication Channel *</label>
+                <select class="form-control" [(ngModel)]="templateForm.channel">
+                  <option value="EMAIL">Email</option>
+                  <option value="SMS">SMS Text</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Language *</label>
+                <select class="form-control" [(ngModel)]="templateForm.languageCode">
+                  @for (l of languages(); track l.code) {
+                    <option [value]="l.code">{{ l.name }} ({{ l.code }})</option>
+                  }
+                </select>
+              </div>
+
+              <!-- Reminder Lead Time / Schedule Frequency -->
+              <div class="form-group" style="grid-column:1/-1;">
+                <label class="form-label">Reminder Lead Time / Schedule Frequency *</label>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <input type="number" class="form-control" style="width:100px;" [(ngModel)]="templateForm.timingValue" min="1" max="365" />
+                  <select class="form-control" style="width:160px;" [(ngModel)]="templateForm.timingUnit">
+                    <option value="MINUTES">Minutes Before</option>
+                    <option value="HOURS">Hours Before</option>
+                    <option value="DAYS">Days Before</option>
+                    <option value="WEEKS">Weeks Before</option>
+                  </select>
+                  <span style="font-size:12px;color:var(--ink-light);">before appointment</span>
+                </div>
+                <div style="display:flex;gap:6px;margin-top:8px;">
+                  <button type="button" class="btn btn-ghost btn-sm" (click)="setTimingPreset(2, 'HOURS')">2 Hours</button>
+                  <button type="button" class="btn btn-ghost btn-sm" (click)="setTimingPreset(24, 'HOURS')">24 Hours</button>
+                  <button type="button" class="btn btn-ghost btn-sm" (click)="setTimingPreset(48, 'HOURS')">48 Hours</button>
+                  <button type="button" class="btn btn-ghost btn-sm" (click)="setTimingPreset(1, 'WEEKS')">1 Week</button>
+                </div>
+              </div>
+
+              @if (templateForm.channel === 'EMAIL') {
+                <div class="form-group" style="grid-column:1/-1;">
+                  <label class="form-label">Email Subject Line *</label>
+                  <input class="form-control" [(ngModel)]="templateForm.subject" placeholder="Reminder: Your upcoming appointment at {location_name}" />
+                </div>
+              }
+              <div class="form-group" style="grid-column:1/-1;">
+                <label class="form-label">Message Body *</label>
+                <textarea class="form-control" rows="5" [(ngModel)]="templateForm.body" placeholder="Hi {customer_name}, this is a reminder for your appointment on {appointment_date} at {appointment_time}."></textarea>
+                <div style="font-size:11px;color:var(--ink-light);margin-top:6px;">
+                  Available placeholders: <code>&#123;customer_name&#125;</code>, <code>&#123;appointment_date&#125;</code>, <code>&#123;appointment_time&#125;</code>, <code>&#123;location_name&#125;</code>, <code>&#123;staff_name&#125;</code>
+                </div>
+              </div>
+              <div class="form-group" style="grid-column:1/-1;">
+                <label class="checkbox-label" style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
+                  <input type="checkbox" [(ngModel)]="templateForm.active" />
+                  <span>Active Template</span>
+                </label>
+              </div>
+            </div>
+
+            <div style="margin-top:20px;display:flex;justify-content:flex-end;gap:10px;">
+              <button class="btn btn-ghost" (click)="closeTemplateModal()">Cancel</button>
+              <button class="btn btn-primary" (click)="saveTemplate()" [disabled]="savingTemplate()">
+                {{ savingTemplate() ? "Saving…" : "Save Template" }}
+              </button>
+            </div>
+          </div>
+        </div>
+      }
     </div>
   `,
   styles: [`
@@ -190,7 +446,7 @@ const NAV_DEFAULTS = [
   `]
 })
 export class SettingsComponent implements OnInit {
-  tab = signal<'general' | 'security' | 'menus'>('general');
+  tab = signal<'general' | 'security' | 'menus' | 'providers' | 'templates'>('general');
 
   // General
   practiceName       = "Your Own CRM";
@@ -207,6 +463,22 @@ export class SettingsComponent implements OnInit {
   menuDrafts: Record<string, { label: string; icon: string }> = {};
   menuDirty:  Record<string, boolean> = {};
 
+  // External Providers
+  savingProvider = signal<string | null>(null);
+  emailProvider: ExternalProvider = { providerType: 'EMAIL', providerName: 'SMTP', configJson: '{}', active: true };
+  emailConfig = { fromEmail: '', host: '', port: 587, username: '', password: '' };
+  smsProvider: ExternalProvider = { providerType: 'SMS', providerName: 'Twilio', configJson: '{}', active: true };
+  smsConfig = { accountSid: '', authToken: '', fromNumber: '' };
+
+  // Reminder Templates
+  templates = signal<ReminderTemplate[]>([]);
+  languages = signal<SupportedLanguage[]>([]);
+  showTemplateModal = signal(false);
+  editingTemplate = signal(false);
+  savingTemplate = signal(false);
+  selectedTemplate: ReminderTemplate | null = null;
+  templateForm: ReminderTemplate = { name: '', channel: 'EMAIL', languageCode: 'en', subject: '', body: '', timingValue: 24, timingUnit: 'HOURS', active: true };
+
   navGroups = computed(() => [...new Set(NAV_DEFAULTS.map(d => d.group))]);
   navByGroup(group: string) { return NAV_DEFAULTS.filter(d => d.group === group); }
 
@@ -214,7 +486,8 @@ export class SettingsComponent implements OnInit {
     private http:      HttpClient,
     private snack:     MatSnackBar,
     public  auth:      AuthService,
-    public  navLabels: NavLabelService
+    public  navLabels: NavLabelService,
+    private adminSvc:  AdminService
   ) {
     // Initialise drafts from current overrides
     NAV_DEFAULTS.forEach(d => {
@@ -311,4 +584,131 @@ export class SettingsComponent implements OnInit {
       this.snack.open("Reset to default.", "×", { duration: 2000 });
     });
   }
+
+  // ── Providers tab logic ───────────────────────────────────────────────────
+  openProvidersTab() {
+    this.tab.set('providers');
+    this.adminSvc.getProviders().subscribe(providers => {
+      const email = providers.find(p => p.providerType === 'EMAIL');
+      if (email) {
+        this.emailProvider = email;
+        try { this.emailConfig = JSON.parse(email.configJson || '{}'); } catch(e) {}
+      }
+      const sms = providers.find(p => p.providerType === 'SMS');
+      if (sms) {
+        this.smsProvider = sms;
+        try { this.smsConfig = JSON.parse(sms.configJson || '{}'); } catch(e) {}
+      }
+    });
+  }
+
+  saveEmailProvider() {
+    this.savingProvider.set('EMAIL');
+    this.emailProvider.configJson = JSON.stringify(this.emailConfig);
+    this.adminSvc.saveProvider(this.emailProvider).subscribe({
+      next: p => {
+        this.emailProvider = p;
+        this.savingProvider.set(null);
+        this.snack.open("Email service provider saved.", "×", { duration: 3000 });
+      },
+      error: () => {
+        this.savingProvider.set(null);
+        this.snack.open("Failed to save email provider.", "×", { duration: 3000 });
+      }
+    });
+  }
+
+  saveSmsProvider() {
+    this.savingProvider.set('SMS');
+    this.smsProvider.configJson = JSON.stringify(this.smsConfig);
+    this.adminSvc.saveProvider(this.smsProvider).subscribe({
+      next: p => {
+        this.smsProvider = p;
+        this.savingProvider.set(null);
+        this.snack.open("SMS service provider saved.", "×", { duration: 3000 });
+      },
+      error: () => {
+        this.savingProvider.set(null);
+        this.snack.open("Failed to save SMS provider.", "×", { duration: 3000 });
+      }
+    });
+  }
+
+  // ── Templates tab logic ───────────────────────────────────────────────────
+  openTemplatesTab() {
+    this.tab.set('templates');
+    this.adminSvc.getSupportedLanguages().subscribe(langs => this.languages.set(langs));
+    this.loadTemplates();
+  }
+
+  loadTemplates() {
+    this.adminSvc.getReminderTemplates().subscribe(t => this.templates.set(t));
+  }
+
+  getLanguageName(code: string): string {
+    const found = this.languages().find(l => l.code === code);
+    return found ? found.name : code;
+  }
+
+  formatTiming(t: ReminderTemplate): string {
+    const val = t.timingValue ?? 24;
+    const unit = (t.timingUnit ?? 'HOURS').toLowerCase();
+    return `${val} ${unit} before`;
+  }
+
+  setTimingPreset(val: number, unit: string) {
+    this.templateForm.timingValue = val;
+    this.templateForm.timingUnit = unit;
+  }
+
+  openTemplateModal(t?: ReminderTemplate) {
+    this.editingTemplate.set(!!t);
+    this.selectedTemplate = t ?? null;
+    if (t) {
+      this.templateForm = {
+        ...t,
+        timingValue: t.timingValue ?? 24,
+        timingUnit: t.timingUnit ?? 'HOURS'
+      };
+    } else {
+      this.templateForm = { name: '', channel: 'EMAIL', languageCode: 'en', subject: '', body: '', timingValue: 24, timingUnit: 'HOURS', active: true };
+    }
+    this.showTemplateModal.set(true);
+  }
+
+  closeTemplateModal() {
+    this.showTemplateModal.set(false);
+  }
+
+  saveTemplate() {
+    if (!this.templateForm.name || !this.templateForm.body) {
+      this.snack.open("Please fill in template name and body.", "×", { duration: 3000 });
+      return;
+    }
+    this.savingTemplate.set(true);
+    this.adminSvc.saveReminderTemplate(this.templateForm).subscribe({
+      next: () => {
+        this.savingTemplate.set(false);
+        this.closeTemplateModal();
+        this.snack.open("Reminder template saved.", "×", { duration: 3000 });
+        this.loadTemplates();
+      },
+      error: err => {
+        this.savingTemplate.set(false);
+        this.snack.open(err.error?.message ?? "Failed to save template.", "×", { duration: 3000 });
+      }
+    });
+  }
+
+  deleteTemplate(t: ReminderTemplate) {
+    if (!t.id || !confirm(`Delete template "${t.name}"?`)) return;
+    this.adminSvc.deleteReminderTemplate(t.id).subscribe({
+      next: () => {
+        this.snack.open("Template deleted.", "×", { duration: 2000 });
+        this.loadTemplates();
+      },
+      error: () => this.snack.open("Failed to delete template.", "×", { duration: 3000 })
+    });
+  }
 }
+

@@ -101,6 +101,9 @@ public class CustomerController {
         addIfChanged(changes, "allergies", existing.getAllergies(), req.getAllergies());
         addIfChanged(changes, "medicalNotes", existing.getMedicalNotes(), req.getMedicalNotes());
         addIfChanged(changes, "consentOnFile", existing.isConsentOnFile(), req.isConsentOnFile());
+        addIfChanged(changes, "optInEmail", existing.isOptInEmail(), req.isOptInEmail());
+        addIfChanged(changes, "optInSms", existing.isOptInSms(), req.isOptInSms());
+        addIfChanged(changes, "preferredLanguage", existing.getPreferredLanguage(), req.getPreferredLanguage());
         addIfChanged(changes, "active", existing.isActive(), req.isActive());
         
         if (!changes.isEmpty()) {

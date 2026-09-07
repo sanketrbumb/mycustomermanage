@@ -5,7 +5,7 @@ import { MatSnackBar, MatSnackBarModule } from "@angular/material/snack-bar";
 import { MatDialog, MatDialogModule } from "@angular/material/dialog";
 import { HttpClient } from "@angular/common/http";
 import { AdminService } from "../../../core/services/admin.service";
-import { Customer, Location } from "../../../shared/models/admin.model";
+import { Customer, Location, SupportedLanguage } from "../../../shared/models/admin.model";
 import { AllVisitsDialogComponent } from "../../schedule/appointment-dialog.component";
 import { environment } from "../../../../environments/environment";
 
@@ -77,9 +77,23 @@ import { environment } from "../../../../environments/environment";
           <!-- ── Left sidebar ──────────────────────────────────────────── -->
           <aside class="patient-sidebar">
             <!-- Avatar -->
-            <div class="sidebar-avatar-wrap">
-              <div class="sidebar-avatar">
-                {{ avatarInitials() }}
+            <div class="sidebar-avatar-wrap" style="position: relative; flex-direction: column; align-items: center; gap: 8px; display: flex;">
+              <div class="sidebar-avatar" style="position: relative; overflow: hidden; width: 64px; height: 64px; border-radius: 50%;">
+                @if (customerPicture()) {
+                  <img [src]="customerPicture()" style="width: 100%; height: 100%; object-fit: cover;" />
+                } @else {
+                  {{ avatarInitials() }}
+                }
+              </div>
+              <div style="display: flex; gap: 4px; margin-top: 4px;">
+                <button type="button" class="btn btn-outline btn-sm" (click)="startCamera()" style="font-size: 11px; padding: 4px 8px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px;">
+                  📷 Photo
+                </button>
+                @if (customerPicture()) {
+                  <button type="button" class="btn btn-sm" (click)="deletePicture()" style="font-size: 11px; padding: 4px 8px; background-color: var(--danger); border-color: var(--danger); color: white; cursor: pointer; display: flex; align-items: center; justify-content: center;">
+                    🗑️
+                  </button>
+                }
               </div>
             </div>
 
@@ -254,6 +268,34 @@ import { environment } from "../../../../environments/environment";
                         <input type="email" class="form-control" formControlName="email"/>
                       </div>
                     </div>
+
+                    <!-- Appointment Reminder Opt-in -->
+                    <div style="margin-top: 14px; padding-top: 12px; border-top: 1px dashed #c3c6d6;">
+                      <div style="font-size: 11px; font-weight: 700; color: #003d9b; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.05em;">
+                        Appointment Reminders
+                      </div>
+                      <div style="display: flex; gap: 16px; flex-wrap: wrap;">
+                        <label class="checkbox-label" style="display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer;">
+                          <input type="checkbox" formControlName="optInEmail" />
+                          <span>Opt in to Email Reminders</span>
+                        </label>
+                        <label class="checkbox-label" style="display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer;">
+                          <input type="checkbox" formControlName="optInSms" />
+                          <span>Opt in to SMS Reminders</span>
+                        </label>
+                      </div>
+
+                      @if (form.get('optInEmail')?.value || form.get('optInSms')?.value) {
+                        <div class="form-group" style="margin-top: 12px; width: 200px;">
+                          <label class="form-label">Reminder Language</label>
+                          <select class="form-control" formControlName="preferredLanguage">
+                            @for (l of languages(); track l.code) {
+                              <option [value]="l.code">{{ l.name }}</option>
+                            }
+                          </select>
+                        </div>
+                      }
+                    </div>
                   </div>
                   <div class="patient-section">
                     <div class="patient-section-title">Section 3 — Membership &amp; Referral</div>
@@ -336,6 +378,27 @@ import { environment } from "../../../../environments/environment";
                 {{ saving() ? "Saving…" : "Save Changes" }}
               </button>
             </div>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- ── Camera overlay ──────────────────────────────────────────────── -->
+    @if (showCamera()) {
+      <div class="crm-overlay" style="z-index: 2000; display: flex; align-items: center; justify-content: center;">
+        <div class="patient-modal" style="width: 360px; height: auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; align-items: center; background: #fff; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.3);" (click)="$event.stopPropagation()">
+          <div style="width: 100%; display: flex; justify-content: space-between; align-items: center;">
+            <span style="font-family: var(--font-display); font-size: 16px; font-weight: 700; color: #051a3e;">Capture Customer Photo</span>
+            <button type="button" class="close-btn" (click)="stopCamera()" style="border: none; background: none; font-size: 18px; cursor: pointer;">✕</button>
+          </div>
+          
+          <div style="width: 300px; height: 300px; background: #000; border-radius: 8px; overflow: hidden; position: relative;">
+            <video #videoElement autoplay playsinline style="width: 100%; height: 100%; object-fit: cover;"></video>
+          </div>
+          
+          <div style="display: flex; gap: 10px; width: 100%; justify-content: flex-end;">
+            <button type="button" class="btn btn-ghost" (click)="stopCamera()">Cancel</button>
+            <button type="button" class="btn btn-primary" (click)="captureSnapshot()">📸 Capture</button>
           </div>
         </div>
       </div>
@@ -519,6 +582,7 @@ import { environment } from "../../../../environments/environment";
 export class CustomerListComponent implements OnInit {
   customers = signal<Customer[]>([]);
   states    = signal<{code:string; name:string; country:string}[]>([]);
+  languages = signal<SupportedLanguage[]>([]);
   today     = new Date().toISOString().slice(0, 10);
   search    = "";
   showModal = signal(false);
@@ -526,6 +590,11 @@ export class CustomerListComponent implements OnInit {
   saving    = signal(false);
   error     = signal("");
   selected: Customer | null = null;
+
+  customerPicture = signal<string | null>(null);
+  pictureChanged  = false;
+  showCamera      = signal(false);
+  stream: MediaStream | null = null;
 
   form = this.fb.group({
     firstName:        ["", Validators.required],
@@ -547,6 +616,9 @@ export class CustomerListComponent implements OnInit {
     emergencyPhone:   [""],
     allergies:        [""],
     consentOnFile:    [false],
+    optInEmail:       [false],
+    optInSms:         [false],
+    preferredLanguage: ["en"],
     active:           [true],
   });
 
@@ -561,6 +633,7 @@ export class CustomerListComponent implements OnInit {
   ngOnInit() {
     this.doSearch();
     this.loadStates();
+    this.adminSvc.getSupportedLanguages().subscribe(langs => this.languages.set(langs));
   }
 
   loadStates(country = "US") {
@@ -583,6 +656,8 @@ export class CustomerListComponent implements OnInit {
     this.editing.set(!!c);
     this.error.set("");
     this.selected = c ?? null;
+    this.customerPicture.set(null);
+    this.pictureChanged = false;
     if (c) {
       this.form.patchValue({
         firstName:        c.firstName,
@@ -604,12 +679,20 @@ export class CustomerListComponent implements OnInit {
         emergencyPhone:   c.emergencyPhone ?? "",
         allergies:        c.allergies ?? "",
         consentOnFile:    c.consentOnFile,
+        optInEmail:       c.optInEmail ?? false,
+        optInSms:         c.optInSms ?? false,
+        preferredLanguage: c.preferredLanguage ?? "en",
         active:           c.active,
+      });
+      this.adminSvc.getCustomerPicture(c.id).subscribe({
+        next: res => this.customerPicture.set(res.pictureData),
+        error: () => this.customerPicture.set(null)
       });
     } else {
       this.form.reset({
         gender: "Female", membershipType: "None",
-        consentOnFile: false, active: true
+        consentOnFile: false, active: true,
+        optInEmail: false, optInSms: false, preferredLanguage: "en"
       });
     }
     this.showModal.set(true);
@@ -628,7 +711,66 @@ export class CustomerListComponent implements OnInit {
     });
   }
 
-  closeModal() { this.showModal.set(false); }
+  closeModal() {
+    this.stopCamera();
+    this.showModal.set(false);
+  }
+
+  startCamera() {
+    this.showCamera.set(true);
+    setTimeout(() => {
+      navigator.mediaDevices.getUserMedia({
+        video: { width: 320, height: 240, facingMode: "user" }
+      })
+      .then(s => {
+        this.stream = s;
+        const video = document.querySelector('video');
+        if (video) {
+          video.srcObject = s;
+        }
+      })
+      .catch(err => {
+        this.snack.open("Could not access camera: " + err.message, "×", { duration: 3000 });
+        this.showCamera.set(false);
+      });
+    }, 100);
+  }
+
+  stopCamera() {
+    if (this.stream) {
+      this.stream.getTracks().forEach(track => track.stop());
+      this.stream = null;
+    }
+    this.showCamera.set(false);
+  }
+
+  captureSnapshot() {
+    const video = document.querySelector('video');
+    const canvas = document.createElement('canvas');
+    if (video) {
+      canvas.width = 300;
+      canvas.height = 300;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        const vWidth = video.videoWidth || 320;
+        const vHeight = video.videoHeight || 240;
+        const size = Math.min(vWidth, vHeight);
+        const sx = (vWidth - size) / 2;
+        const sy = (vHeight - size) / 2;
+        ctx.drawImage(video, sx, sy, size, size, 0, 0, 300, 300);
+        
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.75);
+        this.customerPicture.set(dataUrl);
+        this.pictureChanged = true;
+      }
+    }
+    this.stopCamera();
+  }
+
+  deletePicture() {
+    this.customerPicture.set(null);
+    this.pictureChanged = true;
+  }
 
   save() {
     if (this.form.invalid) { this.form.markAllAsTouched(); return; }
@@ -639,11 +781,26 @@ export class CustomerListComponent implements OnInit {
       ? this.adminSvc.updateCustomer(this.selected!.id, val)
       : this.adminSvc.createCustomer(val);
     req.subscribe({
-      next: () => {
-        this.saving.set(false);
-        this.closeModal();
-        this.snack.open("Customer saved.", "×", { duration: 3000 });
-        this.doSearch();
+      next: (savedCust) => {
+        if (this.pictureChanged) {
+          this.adminSvc.updateCustomerPicture(savedCust.id, this.customerPicture()).subscribe({
+            next: () => {
+              this.saving.set(false);
+              this.closeModal();
+              this.snack.open("Customer saved.", "×", { duration: 3000 });
+              this.doSearch();
+            },
+            error: e => {
+              this.saving.set(false);
+              this.error.set("Customer saved, but failed to upload photo: " + (e.error?.message ?? ""));
+            }
+          });
+        } else {
+          this.saving.set(false);
+          this.closeModal();
+          this.snack.open("Customer saved.", "×", { duration: 3000 });
+          this.doSearch();
+        }
       },
       error: e => {
         this.saving.set(false);

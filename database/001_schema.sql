@@ -192,7 +192,14 @@ CREATE TABLE customers (
     allergies         TEXT,
     medical_notes     TEXT,
     consent_on_file   BOOLEAN     NOT NULL DEFAULT FALSE,
+    opt_in_email       BOOLEAN     NOT NULL DEFAULT FALSE,
+    opt_in_sms         BOOLEAN     NOT NULL DEFAULT FALSE,
+    preferred_language VARCHAR(10)  NOT NULL DEFAULT 'en',
     active            BOOLEAN     NOT NULL DEFAULT TRUE,
+    created_by        BIGINT      REFERENCES users(id),
+    updated_by        BIGINT      REFERENCES users(id),
+    deleted_by        BIGINT      REFERENCES users(id),
+    deleted_at        TIMESTAMPTZ,
     created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -411,3 +418,41 @@ CREATE INDEX IF NOT EXISTS idx_cust_tenant_active   ON customers (tenant_id, act
 -- ══════════════════════════════════════════════════════════════
 ALTER TYPE payment_method ADD VALUE IF NOT EXISTS 'TRANSFER';
 ALTER TYPE payment_method ADD VALUE IF NOT EXISTS 'OTHER';
+
+
+-- ══════════════════════════════════════════════════════════════
+-- APPOINTMENT REMINDER SYSTEM & CUSTOMER OPT-IN (V7 migration)
+-- ══════════════════════════════════════════════════════════════
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS opt_in_email BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS opt_in_sms BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS preferred_language VARCHAR(10) NOT NULL DEFAULT 'en';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS created_by BIGINT REFERENCES users(id);
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS updated_by BIGINT REFERENCES users(id);
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS deleted_by BIGINT REFERENCES users(id);
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS external_providers (
+    id            BIGSERIAL    PRIMARY KEY,
+    tenant_id     UUID         NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    provider_type VARCHAR(20)  NOT NULL,
+    provider_name VARCHAR(50)  NOT NULL,
+    config_json   TEXT,
+    active        BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    UNIQUE(tenant_id, provider_type)
+);
+
+CREATE TABLE IF NOT EXISTS reminder_templates (
+    id            BIGSERIAL    PRIMARY KEY,
+    tenant_id     UUID         NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    name          VARCHAR(100) NOT NULL,
+    channel       VARCHAR(10)  NOT NULL,
+    language_code VARCHAR(10)  NOT NULL DEFAULT 'en',
+    subject       VARCHAR(200),
+    body          TEXT         NOT NULL,
+    active        BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    UNIQUE(tenant_id, channel, language_code, name)
+);
