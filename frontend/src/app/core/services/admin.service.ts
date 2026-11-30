@@ -61,6 +61,9 @@ export class AdminService {
   saveProvider(p: ExternalProvider):   Observable<ExternalProvider> {
     return this.http.post<ExternalProvider>(`${this.base}/reminders/providers`, p);
   }
+  testEmailProvider(req: { providerName: string; apiKey?: string; fromEmail?: string; toEmail: string }): Observable<any> {
+    return this.http.post<any>(`${this.base}/reminders/providers/test-email`, req);
+  }
   getReminderTemplates():              Observable<ReminderTemplate[]> {
     return this.http.get<ReminderTemplate[]>(`${this.base}/reminders/templates`);
   }
@@ -69,6 +72,9 @@ export class AdminService {
   }
   deleteReminderTemplate(id: number):  Observable<void> {
     return this.http.delete<void>(`${this.base}/reminders/templates/${id}`);
+  }
+  triggerRemindersNow(): Observable<{ success: boolean; sentCount: number; message: string }> {
+    return this.http.post<{ success: boolean; sentCount: number; message: string }>(`${this.base}/reminders/trigger-now`, {});
   }
 }
 

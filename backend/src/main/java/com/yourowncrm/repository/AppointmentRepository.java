@@ -79,7 +79,13 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
             @Param("customerId")  Long customerId);
 
     @Query("""
-        SELECT a FROM Appointment a
+        SELECT DISTINCT a FROM Appointment a
+        LEFT JOIN FETCH a.customer
+        LEFT JOIN FETCH a.resource
+        LEFT JOIN FETCH a.staffResource
+        LEFT JOIN FETCH a.staff
+        LEFT JOIN FETCH a.location
+        LEFT JOIN FETCH a.visitType
         WHERE a.tenantId  = :tenantId
           AND a.apptDate >= :from
           AND a.apptDate <= :to

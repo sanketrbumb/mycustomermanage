@@ -20,14 +20,20 @@ public class ReminderAdminController {
     private final ExternalProviderRepository providerRepo;
     private final ReminderTemplateRepository templateRepo;
     private final JwtTokenProvider jwtProvider;
+    private final com.yourowncrm.service.impl.EmailService emailService;
+    private final com.yourowncrm.service.impl.ReminderSchedulerService schedulerService;
 
     @Autowired
     public ReminderAdminController(ExternalProviderRepository providerRepo,
                                      ReminderTemplateRepository templateRepo,
-                                     JwtTokenProvider jwtProvider) {
+                                     JwtTokenProvider jwtProvider,
+                                     com.yourowncrm.service.impl.EmailService emailService,
+                                     com.yourowncrm.service.impl.ReminderSchedulerService schedulerService) {
         this.providerRepo = providerRepo;
         this.templateRepo = templateRepo;
         this.jwtProvider  = jwtProvider;
+        this.emailService = emailService;
+        this.schedulerService = schedulerService;
     }
 
     @GetMapping("/languages")
@@ -72,6 +78,35 @@ public class ReminderAdminController {
             return providerRepo.save(p);
         }
         return providerRepo.save(provider);
+    }
+
+    @PostMapping("/providers/test-email")
+    @PreAuthorize("hasAuthority('SETTINGS_EDIT')")
+    public ResponseEntity<Map<String, Object>> testEmailProvider(@RequestBody Map<String, String> req) {
+        try {
+            String providerName = req.get("providerName");
+            String apiKey = req.get("apiKey");
+            String fromEmail = req.get("fromEmail");
+            String toEmail = req.get("toEmail");
+            Map<String, Object> result = emailService.sendTestEmail(providerName, apiKey, fromEmail, toEmail);
+            return ResponseEntity.ok(result);
+        } catch (Exception e) {
+            Map<String, Object> err = new HashMap<>();
+            err.put("success", false);
+            err.put("message", e.getMessage());
+            return ResponseEntity.badRequest().body(err);
+        }
+    }
+
+    @PostMapping("/trigger-now")
+    @PreAuthorize("hasAuthority('SETTINGS_EDIT')")
+    public ResponseEntity<Map<String, Object>> triggerRemindersNow() {
+        int sentCount = schedulerService.checkAndSendReminders();
+        Map<String, Object> res = new HashMap<>();
+        res.put("success", true);
+        res.put("sentCount", sentCount);
+        res.put("message", "Reminder check complete. " + sentCount + " reminder email(s) dispatched.");
+        return ResponseEntity.ok(res);
     }
 
     // ── Reminder Templates ──────────────────────────────────────────────────────

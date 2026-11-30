@@ -35,18 +35,25 @@ import java.util.UUID;
 public class EmailService {
 
     private static final Logger log = LoggerFactory.getLogger(EmailService.class);
+    private static final String RESEND_URL   = "https://api.resend.com/emails";
     private static final String SENDGRID_URL = "https://api.sendgrid.com/v3/mail/send";
+
+    @Value("${app.email.provider:Resend}")
+    private String emailProvider;
+
+    @Value("${app.email.resend-api-key:}")
+    private String resendApiKey;
 
     @Value("${app.email.sendgrid-api-key:}")
     private String sendgridApiKey;
 
-    @Value("${app.email.from-address:noreply@yourowncrm.com}")
+    @Value("${app.email.from-address:onboarding@resend.dev}")
     private String fromAddress;
 
     @Value("${app.email.from-name:Your Own CRM}")
     private String fromName;
 
-    @Value("${app.email.enabled:false}")
+    @Value("${app.email.enabled:true}")
     private boolean emailEnabled;
 
     private final RestTemplate restTemplate = new RestTemplate();
@@ -221,24 +228,64 @@ public class EmailService {
             log.debug("Email disabled — skipping send to {} (subject: {})", toEmail, subject);
             return;
         }
-        if (sendgridApiKey == null || sendgridApiKey.isBlank()) {
-            log.warn("SENDGRID_API_KEY not set — cannot send email to {}", toEmail);
-            return;
-        }
 
+        // Default to Resend if configured or fallback to SendGrid
+        if ("Resend".equalsIgnoreCase(emailProvider) || (resendApiKey != null && !resendApiKey.isBlank())) {
+            sendWithResend(resendApiKey, fromAddress, fromName, toEmail, toName, subject, htmlBody);
+        } else if (sendgridApiKey != null && !sendgridApiKey.isBlank()) {
+            sendWithSendGrid(sendgridApiKey, fromAddress, fromName, toEmail, toName, subject, htmlBody);
+        } else {
+            log.warn("No active email provider configured (Resend / SendGrid API key missing). Cannot send to {}", toEmail);
+        }
+    }
+
+    public void sendWithResend(String apiKey, String fromAddr, String fromNme, String toEmail, String toName, String subject, String htmlBody) {
+        try {
+            String sender = (fromNme != null && !fromNme.isBlank())
+                    ? fromNme + " <" + (fromAddr != null ? fromAddr : "onboarding@resend.dev") + ">"
+                    : (fromAddr != null ? fromAddr : "onboarding@resend.dev");
+
+            Map<String, Object> payload = Map.of(
+                "from", sender,
+                "to", List.of(toEmail),
+                "subject", subject,
+                "html", htmlBody
+            );
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.setBearerAuth(apiKey != null && !apiKey.isBlank() ? apiKey : resendApiKey);
+
+            ResponseEntity<String> resp = restTemplate.postForEntity(
+                RESEND_URL,
+                new HttpEntity<>(payload, headers),
+                String.class
+            );
+
+            if (resp.getStatusCode().is2xxSuccessful()) {
+                log.info("[Resend] Email sent to {} — {}", toEmail, subject);
+            } else {
+                log.warn("[Resend] HTTP {} response for email to {}", resp.getStatusCode(), toEmail);
+            }
+        } catch (Exception e) {
+            log.warn("[Resend] Failed to send email to {} ({}): {}", toEmail, subject, e.getMessage());
+        }
+    }
+
+    private void sendWithSendGrid(String apiKey, String fromAddr, String fromNme, String toEmail, String toName, String subject, String htmlBody) {
         try {
             Map<String, Object> payload = Map.of(
                 "personalizations", List.of(Map.of(
-                    "to", List.of(Map.of("email", toEmail, "name", toName))
+                    "to", List.of(Map.of("email", toEmail, "name", toName != null ? toName : toEmail))
                 )),
-                "from",    Map.of("email", fromAddress, "name", fromName),
+                "from",    Map.of("email", fromAddr, "name", fromNme),
                 "subject", subject,
                 "content", List.of(Map.of("type", "text/html", "value", htmlBody))
             );
 
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.setBearerAuth(sendgridApiKey);
+            headers.setBearerAuth(apiKey);
 
             ResponseEntity<String> resp = restTemplate.postForEntity(
                 SENDGRID_URL,
@@ -247,14 +294,65 @@ public class EmailService {
             );
 
             if (resp.getStatusCode().is2xxSuccessful()) {
-                log.info("Email sent to {} — {}", toEmail, subject);
+                log.info("[SendGrid] Email sent to {} — {}", toEmail, subject);
             } else {
-                log.warn("SendGrid returned {} for email to {}", resp.getStatusCode(), toEmail);
+                log.warn("[SendGrid] HTTP {} response for email to {}", resp.getStatusCode(), toEmail);
             }
         } catch (Exception e) {
-            // Non-fatal — email failure must never break the main operation
-            log.warn("Failed to send email to {} ({}): {}", toEmail, subject, e.getMessage());
+            log.warn("[SendGrid] Failed to send email to {} ({}): {}", toEmail, subject, e.getMessage());
         }
+    }
+
+    public Map<String, Object> sendTestEmail(String providerName, String apiKey, String fromEmail, String toEmail) {
+        String provider = (providerName != null && !providerName.isBlank()) ? providerName : "Resend";
+        String key = (apiKey != null && !apiKey.isBlank()) ? apiKey : resendApiKey;
+        String from = (fromEmail != null && !fromEmail.isBlank()) ? fromEmail : "onboarding@resend.dev";
+
+        if (toEmail == null || toEmail.isBlank()) {
+            throw new IllegalArgumentException("Recipient email address is required for test send");
+        }
+
+        String subject = "Test Email from Your Own CRM (" + provider + ")";
+        String html = """
+            <div style="font-family:Arial,sans-serif;max-width:500px;margin:0 auto;padding:20px;border:1px solid #1a4a3a;border-radius:8px;">
+              <h2 style="color:#1a4a3a;margin-top:0;">⚡ Integration Test Successful!</h2>
+              <p>This is a test email sent from <strong>Your Own CRM</strong> via <strong>%s API</strong>.</p>
+              <p style="font-size:12px;color:#666;">Timestamp: %s</p>
+            </div>
+            """.formatted(provider, java.time.Instant.now().toString());
+
+        if ("Resend".equalsIgnoreCase(provider)) {
+            String sender = "Your Own CRM <" + from + ">";
+            Map<String, Object> payload = Map.of(
+                "from", sender,
+                "to", List.of(toEmail),
+                "subject", subject,
+                "html", html
+            );
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.setBearerAuth(key);
+
+            ResponseEntity<String> resp = restTemplate.postForEntity(RESEND_URL, new HttpEntity<>(payload, headers), String.class);
+            return Map.of("success", true, "message", "Test email sent via Resend! Response: " + resp.getBody());
+        } else if ("SendGrid".equalsIgnoreCase(provider)) {
+            Map<String, Object> payload = Map.of(
+                "personalizations", List.of(Map.of("to", List.of(Map.of("email", toEmail)))),
+                "from", Map.of("email", from, "name", "Your Own CRM"),
+                "subject", subject,
+                "content", List.of(Map.of("type", "text/html", "value", html))
+            );
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.setBearerAuth(key);
+
+            ResponseEntity<String> resp = restTemplate.postForEntity(SENDGRID_URL, new HttpEntity<>(payload, headers), String.class);
+            return Map.of("success", true, "message", "Test email sent via SendGrid!");
+        }
+
+        return Map.of("success", true, "message", "Simulated email send for provider: " + provider);
     }
 
     private String getTenantName(UUID tenantId) {

@@ -31,12 +31,15 @@ public class Appointment extends BaseEntity {
     @Column(name = "updated_by") private Long updatedBy;
     @Column(name = "deleted_by") private Long deletedBy;
     @Column(name = "deleted_at") private java.time.Instant deletedAt;
+    @Column(name = "reminder_sent_at") private java.time.Instant reminderSentAt;
     public Long    getUpdatedBy()           { return updatedBy; }
     public void    setUpdatedBy(Long v)     { this.updatedBy = v; }
     public Long    getDeletedBy()           { return deletedBy; }
     public void    setDeletedBy(Long v)     { this.deletedBy = v; }
     public java.time.Instant getDeletedAt() { return deletedAt; }
     public void    setDeletedAt(java.time.Instant v) { this.deletedAt = v; }
+    public java.time.Instant getReminderSentAt() { return reminderSentAt; }
+    public void    setReminderSentAt(java.time.Instant v) { this.reminderSentAt = v; }
 
     public Appointment() {}
     public Long getId() { return id; }

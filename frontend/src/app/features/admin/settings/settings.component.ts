@@ -188,42 +188,72 @@ const NAV_DEFAULTS = [
             <div class="form-group">
               <label class="form-label">Provider Type / Name</label>
               <select class="form-control" [(ngModel)]="emailProvider.providerName">
-                <option value="SMTP">SMTP Server</option>
+                <option value="Resend">Resend API (Resend.com)</option>
                 <option value="SendGrid">SendGrid API</option>
+                <option value="SMTP">SMTP Server</option>
                 <option value="AWS SES">AWS SES</option>
                 <option value="Mailgun">Mailgun API</option>
               </select>
             </div>
             <div class="form-group">
-              <label class="form-label">From / Sender Email Address</label>
-              <input class="form-control" [(ngModel)]="emailConfig.fromEmail" placeholder="reminders@yourpractice.com" />
+              <label class="form-label">From / Sender Email Address *</label>
+              <input class="form-control" [(ngModel)]="emailConfig.fromEmail" placeholder="onboarding@resend.dev" />
             </div>
-            <div class="form-group">
-              <label class="form-label">SMTP Host / Server</label>
-              <input class="form-control" [(ngModel)]="emailConfig.host" placeholder="smtp.mailprovider.com" />
-            </div>
-            <div class="form-group">
-              <label class="form-label">SMTP Port</label>
-              <input type="number" class="form-control" [(ngModel)]="emailConfig.port" placeholder="587" />
-            </div>
-            <div class="form-group">
-              <label class="form-label">Username / API Key</label>
-              <input class="form-control" [(ngModel)]="emailConfig.username" placeholder="api-key or username" />
-            </div>
-            <div class="form-group">
-              <label class="form-label">Password / Secret</label>
-              <input type="password" class="form-control" [(ngModel)]="emailConfig.password" placeholder="••••••••••••" />
-            </div>
+
+            @if (emailProvider.providerName === 'Resend') {
+              <div class="form-group" style="grid-column:1/-1;">
+                <label class="form-label">Resend API Key *</label>
+                <input type="password" class="form-control" [(ngModel)]="emailConfig.apiKey" placeholder="re_xxxxxxxxxxxx" />
+                <div style="font-size:11px;color:var(--ink-light);margin-top:4px;">
+                  Obtain or manage your API keys at <a href="https://resend.com/api-keys" target="_blank" style="color:var(--jade);">resend.com/api-keys</a>.
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Sender Display Name</label>
+                <input class="form-control" [(ngModel)]="emailConfig.fromName" placeholder="Your Own CRM" />
+              </div>
+            } @else if (emailProvider.providerName === 'SendGrid') {
+              <div class="form-group" style="grid-column:1/-1;">
+                <label class="form-label">SendGrid API Key *</label>
+                <input type="password" class="form-control" [(ngModel)]="emailConfig.apiKey" placeholder="SG.xxxxxxxx" />
+              </div>
+            } @else if (emailProvider.providerName === 'SMTP') {
+              <div class="form-group">
+                <label class="form-label">SMTP Host / Server</label>
+                <input class="form-control" [(ngModel)]="emailConfig.host" placeholder="smtp.mailprovider.com" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">SMTP Port</label>
+                <input type="number" class="form-control" [(ngModel)]="emailConfig.port" placeholder="587" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Username / Account</label>
+                <input class="form-control" [(ngModel)]="emailConfig.username" placeholder="username" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Password / Secret</label>
+                <input type="password" class="form-control" [(ngModel)]="emailConfig.password" placeholder="••••••••••••" />
+              </div>
+            }
           </div>
 
-          <div style="margin-top:16px;display:flex;justify-content:space-between;align-items:center;">
+          @if (emailProvider.providerName === 'Resend') {
+            <div style="margin-top:12px;padding:12px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:var(--radius);font-size:12px;color:#166534;">
+              ⚡ <strong>Resend API Integration Ready:</strong> By default, test emails use <code>onboarding&#64;resend.dev</code>. To send emails to external recipients, verify your practice domain under <a href="https://resend.com/domains" target="_blank" style="color:#15803d;font-weight:bold;">resend.com/domains</a>.
+            </div>
+          }
+
+          <div style="margin-top:16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
             <label class="checkbox-label" style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
               <input type="checkbox" [(ngModel)]="emailProvider.active" />
               <span>Enable Email Service Provider</span>
             </label>
-            <button class="btn btn-primary" (click)="saveEmailProvider()" [disabled]="savingProvider() === 'EMAIL'">
-              {{ savingProvider() === 'EMAIL' ? "Saving…" : "Save Email Provider" }}
-            </button>
+            <div style="display:flex;gap:10px;">
+              <button class="btn btn-outline" (click)="openTestEmailModal()">⚡ Send Test Email</button>
+              <button class="btn btn-primary" (click)="saveEmailProvider()" [disabled]="savingProvider() === 'EMAIL'">
+                {{ savingProvider() === 'EMAIL' ? "Saving…" : "Save Email Provider" }}
+              </button>
+            </div>
           </div>
 
           <hr style="margin:24px 0;border:0;border-top:1px solid var(--stone-mid);" />
@@ -276,7 +306,12 @@ const NAV_DEFAULTS = [
                 Create and manage reminder templates in multiple languages (English, Spanish, etc.) fetched from backend.
               </p>
             </div>
-            <button class="btn btn-primary" (click)="openTemplateModal()">+ Create Template</button>
+            <div style="display:flex;gap:10px;">
+              <button class="btn btn-outline" (click)="triggerRemindersNow()" [disabled]="triggeringReminders()">
+                {{ triggeringReminders() ? "Checking…" : "⚡ Trigger Reminders Now" }}
+              </button>
+              <button class="btn btn-primary" (click)="openTemplateModal()">+ Create Template</button>
+            </div>
           </div>
 
           <table class="crm-table">
@@ -422,6 +457,36 @@ const NAV_DEFAULTS = [
           </div>
         </div>
       }
+
+      <!-- ── Send Test Email Modal ───────────────────────────────────────── -->
+      @if (showTestEmailModal()) {
+        <div class="crm-overlay" (click)="closeTestEmailModal()">
+          <div class="card" style="width:min(480px, 94vw);padding:24px;background:#fff;" (click)="$event.stopPropagation()">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;border-bottom:1px solid var(--stone-mid);padding-bottom:10px;">
+              <h3 style="margin:0;font-size:18px;color:var(--jade);">
+                ⚡ Test Email Dispatch
+              </h3>
+              <button class="close-btn" (click)="closeTestEmailModal()" style="border:none;background:none;font-size:18px;cursor:pointer;">✕</button>
+            </div>
+
+            <p style="font-size:13px;color:var(--ink-light);margin-bottom:16px;">
+              Send an instant integration test email via <strong>{{ emailProvider.providerName }}</strong>.
+            </p>
+
+            <div class="form-group">
+              <label class="form-label">Recipient Email Address *</label>
+              <input class="form-control" type="email" [(ngModel)]="testRecipientEmail" placeholder="your-email@example.com" />
+            </div>
+
+            <div style="margin-top:20px;display:flex;justify-content:flex-end;gap:10px;">
+              <button class="btn btn-ghost" (click)="closeTestEmailModal()">Cancel</button>
+              <button class="btn btn-primary" (click)="sendTestEmail()" [disabled]="testingEmail()">
+                {{ testingEmail() ? "Sending…" : "Send Test Email" }}
+              </button>
+            </div>
+          </div>
+        </div>
+      }
     </div>
   `,
   styles: [`
@@ -465,8 +530,11 @@ export class SettingsComponent implements OnInit {
 
   // External Providers
   savingProvider = signal<string | null>(null);
-  emailProvider: ExternalProvider = { providerType: 'EMAIL', providerName: 'SMTP', configJson: '{}', active: true };
-  emailConfig = { fromEmail: '', host: '', port: 587, username: '', password: '' };
+  showTestEmailModal = signal(false);
+  testingEmail = signal(false);
+  testRecipientEmail = '';
+  emailProvider: ExternalProvider = { providerType: 'EMAIL', providerName: 'Resend', configJson: '{}', active: true };
+  emailConfig = { apiKey: '', fromEmail: 'onboarding@resend.dev', fromName: 'Your Own CRM', host: '', port: 587, username: '', password: '' };
   smsProvider: ExternalProvider = { providerType: 'SMS', providerName: 'Twilio', configJson: '{}', active: true };
   smsConfig = { accountSid: '', authToken: '', fromNumber: '' };
 
@@ -475,6 +543,7 @@ export class SettingsComponent implements OnInit {
   languages = signal<SupportedLanguage[]>([]);
   showTemplateModal = signal(false);
   editingTemplate = signal(false);
+  triggeringReminders = signal(false);
   savingTemplate = signal(false);
   selectedTemplate: ReminderTemplate | null = null;
   templateForm: ReminderTemplate = { name: '', channel: 'EMAIL', languageCode: 'en', subject: '', body: '', timingValue: 24, timingUnit: 'HOURS', active: true };
@@ -614,6 +683,52 @@ export class SettingsComponent implements OnInit {
       error: () => {
         this.savingProvider.set(null);
         this.snack.open("Failed to save email provider.", "×", { duration: 3000 });
+      }
+    });
+  }
+
+  openTestEmailModal() {
+    this.showTestEmailModal.set(true);
+  }
+
+  closeTestEmailModal() {
+    this.showTestEmailModal.set(false);
+  }
+
+  sendTestEmail() {
+    if (!this.testRecipientEmail || !this.testRecipientEmail.includes('@')) {
+      this.snack.open("Please enter a valid recipient email address.", "×", { duration: 3000 });
+      return;
+    }
+    this.testingEmail.set(true);
+    this.adminSvc.testEmailProvider({
+      providerName: this.emailProvider.providerName,
+      apiKey: this.emailConfig.apiKey,
+      fromEmail: this.emailConfig.fromEmail,
+      toEmail: this.testRecipientEmail
+    }).subscribe({
+      next: res => {
+        this.testingEmail.set(false);
+        this.closeTestEmailModal();
+        this.snack.open(res.message || "Test email sent successfully!", "×", { duration: 5000 });
+      },
+      error: err => {
+        this.testingEmail.set(false);
+        this.snack.open(err.error?.message || "Failed to send test email.", "×", { duration: 5000 });
+      }
+    });
+  }
+
+  triggerRemindersNow() {
+    this.triggeringReminders.set(true);
+    this.adminSvc.triggerRemindersNow().subscribe({
+      next: res => {
+        this.triggeringReminders.set(false);
+        this.snack.open(res.message || "Reminder check completed.", "×", { duration: 5000 });
+      },
+      error: () => {
+        this.triggeringReminders.set(false);
+        this.snack.open("Failed to trigger reminder check.", "×", { duration: 3000 });
       }
     });
   }
