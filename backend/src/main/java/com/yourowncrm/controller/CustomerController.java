@@ -1,22 +1,27 @@
 package com.yourowncrm.controller;
 
+import com.yourowncrm.dto.request.CustomerUpdateRequest;
 import com.yourowncrm.exception.ResourceNotFoundException;
 import com.yourowncrm.model.Customer;
 import com.yourowncrm.repository.CustomerRepository;
 import com.yourowncrm.security.JwtTokenProvider;
+import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import com.yourowncrm.model.CustomerPicture;
 import com.yourowncrm.repository.CustomerPictureRepository;
+import com.yourowncrm.service.impl.AuditLogService;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.UUID;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Optional;
 
 @RestController
@@ -28,117 +33,186 @@ public class CustomerController {
     private final CustomerRepository repo;
     private final CustomerPictureRepository pictureRepo;
     private final JwtTokenProvider   jwtProvider;
+    private final AuditLogService    auditLogService;
 
     @Autowired
     public CustomerController(CustomerRepository repo,
                                CustomerPictureRepository pictureRepo,
-                               JwtTokenProvider jwtProvider) {
-        this.repo        = repo;
-        this.pictureRepo = pictureRepo;
-        this.jwtProvider = jwtProvider;
+                               JwtTokenProvider jwtProvider,
+                               AuditLogService auditLogService) {
+        this.repo            = repo;
+        this.pictureRepo     = pictureRepo;
+        this.jwtProvider     = jwtProvider;
+        this.auditLogService = auditLogService;
     }
 
     @GetMapping
+    @PreAuthorize("hasAuthority('CUSTOMER_VIEW')")
     public List<Customer> search(
             @RequestHeader("Authorization") String t,
-            @RequestParam(defaultValue = "") String q) {
+            @RequestParam(defaultValue = "") String q,
+            @RequestParam(defaultValue = "false") boolean activeOnly) {
         String queryPattern = "%" + q.trim() + "%";
-        return repo.search(tid(t), queryPattern, PageRequest.of(0, 50)).getContent();
+        return repo.search(tid(t), queryPattern, activeOnly, PageRequest.of(0, 50)).getContent();
     }
 
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('CUSTOMER_VIEW')")
     public Customer getById(
             @RequestHeader("Authorization") String t,
             @PathVariable Long id) {
-        return repo.findById(id)
-                   .filter(c -> c.getTenantId().equals(tid(t)))
+        return repo.findByIdAndTenantId(id, tid(t))
                    .orElseThrow(() -> new ResourceNotFoundException("Customer", id));
     }
 
     @PostMapping
+    @PreAuthorize("hasAuthority('CUSTOMER_CREATE')")
     public ResponseEntity<Customer> create(
             @RequestHeader("Authorization") String t,
-            @RequestBody Customer req) {
-        req.setTenantId(tid(t));
-        req.setActive(true);
+            @Valid @RequestBody CustomerUpdateRequest req) {
+        UUID tenantId = tid(t);
         Long userId = jwtProvider.getUserId(t.substring(7));
-        req.setCreatedBy(userId);
-        Customer saved = repo.save(req);
+        Customer customer = new Customer();
+        customer.setTenantId(tenantId);
+        applyBusinessFields(customer, req);
+        customer.setActive(true);
+        customer.setCreatedBy(userId);
+        Customer saved = repo.save(customer);
         AUDIT.info("CUSTOMER_CREATED customerId={} tenantId={} userId={} name=\"{} {}\"",
                    saved.getId(), saved.getTenantId(), userId, saved.getFirstName(), saved.getLastName());
+        auditLogService.record(tenantId, "CREATED", "CUSTOMER", saved.getId(), userId, null, snapshotCustomer(saved));
         return ResponseEntity.status(201).body(saved);
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasAuthority('CUSTOMER_EDIT')")
     public Customer update(
             @RequestHeader("Authorization") String t,
             @PathVariable Long id,
-            @RequestBody Customer req) {
-        Customer existing = repo.findById(id)
-                .filter(c -> c.getTenantId().equals(tid(t)))
+            @Valid @RequestBody CustomerUpdateRequest req) {
+        UUID tenantId = tid(t);
+        Customer existing = repo.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Customer", id));
-        
+
         Long userId = jwtProvider.getUserId(t.substring(7));
-        
+        boolean targetActive = req.getActive() != null ? req.getActive() : existing.isActive();
+
         List<String> changes = new java.util.ArrayList<>();
-        addIfChanged(changes, "firstName", existing.getFirstName(), req.getFirstName());
-        addIfChanged(changes, "middleName", existing.getMiddleName(), req.getMiddleName());
-        addIfChanged(changes, "lastName", existing.getLastName(), req.getLastName());
-        addIfChanged(changes, "preferredName", existing.getPreferredName(), req.getPreferredName());
-        addIfChanged(changes, "email", existing.getEmail(), req.getEmail());
-        addIfChanged(changes, "phone", existing.getPhone(), req.getPhone());
-        addIfChanged(changes, "dob", existing.getDob(), req.getDob());
-        addIfChanged(changes, "gender", existing.getGender(), req.getGender());
-        addIfChanged(changes, "address1", existing.getAddress1(), req.getAddress1());
-        addIfChanged(changes, "address2", existing.getAddress2(), req.getAddress2());
-        addIfChanged(changes, "city", existing.getCity(), req.getCity());
-        addIfChanged(changes, "state", existing.getState(), req.getState());
-        addIfChanged(changes, "zip", existing.getZip(), req.getZip());
-        addIfChanged(changes, "membershipType", existing.getMembershipType(), req.getMembershipType());
-        addIfChanged(changes, "referralSource", existing.getReferralSource(), req.getReferralSource());
-        addIfChanged(changes, "emergencyContact", existing.getEmergencyContact(), req.getEmergencyContact());
-        addIfChanged(changes, "emergencyPhone", existing.getEmergencyPhone(), req.getEmergencyPhone());
-        addIfChanged(changes, "allergies", existing.getAllergies(), req.getAllergies());
-        addIfChanged(changes, "medicalNotes", existing.getMedicalNotes(), req.getMedicalNotes());
-        addIfChanged(changes, "consentOnFile", existing.isConsentOnFile(), req.isConsentOnFile());
-        addIfChanged(changes, "optInEmail", existing.isOptInEmail(), req.isOptInEmail());
-        addIfChanged(changes, "optInSms", existing.isOptInSms(), req.isOptInSms());
-        addIfChanged(changes, "preferredLanguage", existing.getPreferredLanguage(), req.getPreferredLanguage());
-        addIfChanged(changes, "active", existing.isActive(), req.isActive());
-        
+        Map<String, Object> oldValues = new LinkedHashMap<>();
+        Map<String, Object> newValues = new LinkedHashMap<>();
+        recordDiff(changes, oldValues, newValues, "firstName", existing.getFirstName(), req.getFirstName());
+        recordDiff(changes, oldValues, newValues, "middleName", existing.getMiddleName(), req.getMiddleName());
+        recordDiff(changes, oldValues, newValues, "lastName", existing.getLastName(), req.getLastName());
+        recordDiff(changes, oldValues, newValues, "preferredName", existing.getPreferredName(), req.getPreferredName());
+        recordDiff(changes, oldValues, newValues, "email", existing.getEmail(), req.getEmail());
+        recordDiff(changes, oldValues, newValues, "phone", existing.getPhone(), req.getPhone());
+        recordDiff(changes, oldValues, newValues, "dob", existing.getDob(), req.getDob());
+        recordDiff(changes, oldValues, newValues, "gender", existing.getGender(), req.getGender());
+        recordDiff(changes, oldValues, newValues, "address1", existing.getAddress1(), req.getAddress1());
+        recordDiff(changes, oldValues, newValues, "address2", existing.getAddress2(), req.getAddress2());
+        recordDiff(changes, oldValues, newValues, "city", existing.getCity(), req.getCity());
+        recordDiff(changes, oldValues, newValues, "state", existing.getState(), req.getState());
+        recordDiff(changes, oldValues, newValues, "zip", existing.getZip(), req.getZip());
+        recordDiff(changes, oldValues, newValues, "membershipType", existing.getMembershipType(), req.getMembershipType());
+        recordDiff(changes, oldValues, newValues, "referralSource", existing.getReferralSource(), req.getReferralSource());
+        recordDiff(changes, oldValues, newValues, "emergencyContact", existing.getEmergencyContact(), req.getEmergencyContact());
+        recordDiff(changes, oldValues, newValues, "emergencyPhone", existing.getEmergencyPhone(), req.getEmergencyPhone());
+        recordDiff(changes, oldValues, newValues, "allergies", existing.getAllergies(), req.getAllergies());
+        recordDiff(changes, oldValues, newValues, "medicalNotes", existing.getMedicalNotes(), req.getMedicalNotes());
+        recordDiff(changes, oldValues, newValues, "consentOnFile", existing.isConsentOnFile(), req.isConsentOnFile());
+        recordDiff(changes, oldValues, newValues, "optInEmail", existing.isOptInEmail(), req.isOptInEmail());
+        recordDiff(changes, oldValues, newValues, "optInSms", existing.isOptInSms(), req.isOptInSms());
+        String targetLang = (req.getPreferredLanguage() != null && !req.getPreferredLanguage().isBlank())
+                ? req.getPreferredLanguage()
+                : existing.getPreferredLanguage();
+        recordDiff(changes, oldValues, newValues, "preferredLanguage", existing.getPreferredLanguage(), targetLang);
+        recordDiff(changes, oldValues, newValues, "active", existing.isActive(), targetActive);
+
         if (!changes.isEmpty()) {
             AUDIT.info("CUSTOMER_UPDATED customerId={} tenantId={} userId={} changes=[{}]",
                        existing.getId(), existing.getTenantId(), userId, String.join(", ", changes));
         }
 
-        req.setId(existing.getId());
-        req.setTenantId(existing.getTenantId());
-        return repo.save(req);
+        applyBusinessFields(existing, req);
+        existing.setActive(targetActive);
+        existing.setUpdatedBy(userId);
+        Customer saved = repo.save(existing);
+        if (!changes.isEmpty()) {
+            auditLogService.record(tenantId, "UPDATED", "CUSTOMER", saved.getId(), userId, oldValues, newValues);
+        }
+        return saved;
+    }
+
+    private void applyBusinessFields(Customer target, CustomerUpdateRequest req) {
+        target.setFirstName(req.getFirstName());
+        target.setMiddleName(req.getMiddleName());
+        target.setLastName(req.getLastName());
+        target.setPreferredName(req.getPreferredName());
+        target.setEmail(req.getEmail());
+        target.setPhone(req.getPhone());
+        target.setDob(req.getDob());
+        target.setGender(req.getGender());
+        target.setAddress1(req.getAddress1());
+        target.setAddress2(req.getAddress2());
+        target.setCity(req.getCity());
+        target.setState(req.getState());
+        target.setZip(req.getZip());
+        target.setMembershipType(req.getMembershipType());
+        target.setReferralSource(req.getReferralSource());
+        target.setEmergencyContact(req.getEmergencyContact());
+        target.setEmergencyPhone(req.getEmergencyPhone());
+        target.setAllergies(req.getAllergies());
+        target.setMedicalNotes(req.getMedicalNotes());
+        target.setConsentOnFile(req.isConsentOnFile());
+        target.setOptInEmail(req.isOptInEmail());
+        target.setOptInSms(req.isOptInSms());
+        if (req.getPreferredLanguage() != null && !req.getPreferredLanguage().isBlank()) {
+            target.setPreferredLanguage(req.getPreferredLanguage());
+        }
     }
 
     private <T> String compare(String fieldName, T oldVal, T newVal) {
         if (oldVal == null && newVal == null) return null;
         if (oldVal != null && oldVal.equals(newVal)) return null;
         if (oldVal == null && newVal instanceof String && ((String) newVal).isEmpty()) return null;
+        if (newVal == null && oldVal instanceof String && ((String) oldVal).isEmpty()) return null;
         return fieldName + "=\"" + (oldVal == null ? "" : oldVal) + "\"->\"" + (newVal == null ? "" : newVal) + "\"";
     }
 
-    private <T> void addIfChanged(List<String> changes, String fieldName, T oldVal, T newVal) {
+    private <T> void recordDiff(List<String> changes,
+                                Map<String, Object> oldValues,
+                                Map<String, Object> newValues,
+                                String fieldName,
+                                T oldVal,
+                                T newVal) {
         String diff = compare(fieldName, oldVal, newVal);
         if (diff != null) {
             changes.add(diff);
+            oldValues.put(fieldName, oldVal != null ? String.valueOf(oldVal) : null);
+            newValues.put(fieldName, newVal != null ? String.valueOf(newVal) : null);
         }
     }
 
+    private Map<String, Object> snapshotCustomer(Customer c) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("name", (c.getFirstName() != null ? c.getFirstName() : "") + " " + (c.getLastName() != null ? c.getLastName() : ""));
+        if (c.getPhone() != null && !c.getPhone().isBlank()) m.put("phone", c.getPhone());
+        if (c.getEmail() != null && !c.getEmail().isBlank()) m.put("email", c.getEmail());
+        if (c.getDob() != null) m.put("dob", c.getDob().toString());
+        m.put("active", c.isActive());
+        return m;
+    }
+
     @GetMapping("/{id}/picture")
+    @PreAuthorize("hasAuthority('CUSTOMER_VIEW')")
     public ResponseEntity<Map<String, String>> getPicture(
             @RequestHeader("Authorization") String t,
             @PathVariable Long id) {
-        repo.findById(id)
-            .filter(c -> c.getTenantId().equals(tid(t)))
+        UUID tenantId = tid(t);
+        repo.findByIdAndTenantId(id, tenantId)
             .orElseThrow(() -> new ResourceNotFoundException("Customer", id));
 
-        Optional<CustomerPicture> pic = pictureRepo.findByCustomerIdAndTenantId(id, tid(t));
+        Optional<CustomerPicture> pic = pictureRepo.findByCustomerIdAndTenantId(id, tenantId);
         Map<String, String> res = new HashMap<>();
         res.put("pictureData", pic.map(CustomerPicture::getPictureData).orElse(null));
         return ResponseEntity.ok(res);
@@ -146,13 +220,13 @@ public class CustomerController {
 
     @Transactional
     @PutMapping("/{id}/picture")
+    @PreAuthorize("hasAuthority('CUSTOMER_EDIT')")
     public ResponseEntity<Void> updatePicture(
             @RequestHeader("Authorization") String t,
             @PathVariable Long id,
             @RequestBody Map<String, String> req) {
         UUID tenantId = tid(t);
-        repo.findById(id)
-            .filter(c -> c.getTenantId().equals(tenantId))
+        repo.findByIdAndTenantId(id, tenantId)
             .orElseThrow(() -> new ResourceNotFoundException("Customer", id));
 
         String pictureData = req.get("pictureData");

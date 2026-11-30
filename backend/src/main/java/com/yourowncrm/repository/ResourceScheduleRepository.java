@@ -12,11 +12,12 @@ import java.util.List;
 import java.util.UUID;
 
 @Repository
-public interface ResourceScheduleRepository extends JpaRepository<ResourceSchedule, Long> {
+public interface ResourceScheduleRepository extends TenantScopedRepository<ResourceSchedule> {
 
     @Query("""
         SELECT rs FROM ResourceSchedule rs
-        WHERE rs.entityType = :entityType
+        WHERE rs.tenantId   = :tenantId
+          AND rs.entityType = :entityType
           AND rs.entityId   = :entityId
           AND rs.dayOfWeek  = :dow
           AND (rs.effectiveFrom IS NULL OR rs.effectiveFrom <= :date)
@@ -24,6 +25,7 @@ public interface ResourceScheduleRepository extends JpaRepository<ResourceSchedu
         ORDER BY rs.priority ASC
         """)
     List<ResourceSchedule> findEffectiveSchedules(
+            @Param("tenantId")   UUID tenantId,
             @Param("entityType") EntityType entityType,
             @Param("entityId")   Long entityId,
             @Param("dow")        DayOfWeek dow,

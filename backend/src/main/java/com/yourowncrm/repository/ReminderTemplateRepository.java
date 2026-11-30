@@ -9,7 +9,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public interface ReminderTemplateRepository extends JpaRepository<ReminderTemplate, Long> {
+public interface ReminderTemplateRepository extends TenantScopedRepository<ReminderTemplate> {
     List<ReminderTemplate> findByTenantId(UUID tenantId);
     List<ReminderTemplate> findByTenantIdAndChannel(UUID tenantId, String channel);
     List<ReminderTemplate> findByTenantIdAndLanguageCode(UUID tenantId, String languageCode);

@@ -1,11 +1,12 @@
 package com.yourowncrm.repository;
 
 import com.yourowncrm.model.AppointmentNotes;
-import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
+
 import java.util.Optional;
+import java.util.UUID;
 
 @Repository
-public interface AppointmentNotesRepository extends JpaRepository<AppointmentNotes, Long> {
-    Optional<AppointmentNotes> findByAppointmentId(Long appointmentId);
+public interface AppointmentNotesRepository extends TenantScopedRepository<AppointmentNotes> {
+    Optional<AppointmentNotes> findByAppointmentIdAndTenantId(Long appointmentId, UUID tenantId);
 }

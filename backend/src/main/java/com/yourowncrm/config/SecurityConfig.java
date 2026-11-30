@@ -49,6 +49,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/auth/login").permitAll()
                 .requestMatchers("/api/auth/refresh").permitAll()
                 .requestMatchers("/api/public/**").permitAll()   // signup + slug check
+                .requestMatchers("/api/billing/webhook").permitAll() // verified by gateway signature
                 .requestMatchers("/actuator/health").permitAll()
                 // ── Everything else — including /api/auth/me — requires JWT ───
                 .anyRequest().authenticated()

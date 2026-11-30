@@ -17,12 +17,6 @@ public class JwtTokenProvider {
     @Value("${app.jwt.secret}") private String jwtSecret;
     @Value("${app.jwt.expiration-ms}") private long jwtExpirationMs;
 
-    private final ServerInstance serverInstance;
-
-    @Autowired
-    public JwtTokenProvider(ServerInstance serverInstance) {
-        this.serverInstance = serverInstance;
-    }
 
     private SecretKey key() {
         return Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
@@ -34,7 +28,7 @@ public class JwtTokenProvider {
             .claim("username", username)
             .claim("role", role)
             .claim("tenantId", tenantId.toString())
-            .claim("srv", serverInstance.getInstanceId())
+            .id(UUID.randomUUID().toString())
             .issuedAt(new Date())
             .expiration(new Date(System.currentTimeMillis() + jwtExpirationMs))
             .signWith(key())
@@ -47,7 +41,10 @@ public class JwtTokenProvider {
     }
 
     public boolean validateToken(String token) {
-        try { parseToken(token); return true; }
+        try {
+            Claims claims = parseToken(token);
+            return claims.getId() != null && !claims.getId().isBlank();
+        }
         catch (JwtException | IllegalArgumentException e) {
             log.warning("Invalid JWT: " + e.getMessage());
             return false;
@@ -57,5 +54,6 @@ public class JwtTokenProvider {
     public Long getUserId(String token) { return Long.valueOf(parseToken(token).getSubject()); }
     public String getUsername(String token) { return parseToken(token).get("username", String.class); }
     public UUID   getTenantId(String token)        { return UUID.fromString(parseToken(token).get("tenantId", String.class)); }
-    public String getServerInstanceId(String token) { return parseToken(token).get("srv", String.class); }
+    public UUID getTokenId(String token) { return UUID.fromString(parseToken(token).getId()); }
+    public Date getExpiration(String token) { return parseToken(token).getExpiration(); }
 }

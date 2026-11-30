@@ -1,0 +1,358 @@
+================================================================================
+CHANGELOG - Multi-Tenant Isolation, Security & Migration Remediation
+Date: 2026-11-28
+Project: Your Own CRM (c:\Git\yourowncrm-git-ready\yourowncrm)
+================================================================================
+
+1. SHARED TENANT-SCOPED REPOSITORY PATTERN
+   - Added TenantScopedRepository<T> (@NoRepositoryBean) providing
+     findByIdAndTenantId, findAllByTenantId, and existsByIdAndTenantId.
+   - Updated 18 tenant-owned repositories to extend TenantScopedRepository<T>:
+     AppointmentRepository, AppointmentNotesRepository, ApptChargeRepository,
+     ChargeCodeRepository, CustomerRepository, ExternalProviderRepository,
+     InvoiceRepository, LocationRepository, NavLabelRepository,
+     PaymentRepository, RefundRepository, ReminderTemplateRepository,
+     ResourceRepository, ResourceScheduleRepository, RoleRepository,
+     UserRepository, VisitStatusRepository, VisitTypeRepository.
+   - Added tenantId predicate to AppointmentRepository.findConflictingByResource
+     and findConflictingByStaffResource.
+   - Added tenantId predicate to ResourceScheduleRepository.findEffectiveSchedules.
+   - Replaced unscoped AppointmentNotesRepository.findByAppointmentId with
+     findByAppointmentIdAndTenantId.
+   - Removed unscoped ApptChargeRepository.deleteByAppointmentIdAndSource,
+     retaining only deleteByAppointmentIdAndTenantIdAndSource.
+
+2. APPOINTMENT & RESOURCE SCHEDULE TENANT ISOLATION (P0)
+   - AppointmentServiceImpl:
+     * Validated all 7 appointment relationships (customer, resource,
+       staffResource, staff, location, visitType, visitStatus) and createdBy
+       against tenantId via findByIdAndTenantId before saving.
+     * Updated validateResourceSchedule() and checkAvailability() to pass
+       tenantId into schedule and double-booking conflict queries.
+     * Switched syncVisitTypeCharge() to deleteByAppointmentIdAndTenantIdAndSource.
+     * Updated findOrThrow() to use findByIdAndTenantId.
+   - AppointmentController:
+     * Enforced appointment ownership (findOwnedAppointment via
+       findByIdAndTenantId) before reading or saving SOAP notes, reading or
+       replacing appointment charges, and reading check-in payments.
+     * Validated customer ownership on GET /api/appointments/customer/{customerId}.
+     * Added @PreAuthorize permission checks on appointment endpoints.
+   - ResourceScheduleController:
+     * Fixed DELETE /api/resource-schedules/{id} to load and delete by
+       findByIdAndTenantId instead of unscoped deleteById.
+     * Added entity ownership validation (RESOURCE vs STAFF) on getForEntity,
+       save, replaceAll, and delete.
+     * Scoped location lookups in applyRowFields() with
+       locationRepo.findByIdAndTenantId.
+     * Added @PreAuthorize("hasAnyAuthority('RESOURCE_MANAGE','USER_EDIT')") on
+       schedule write endpoints.
+
+3. BILLING & DOMAIN SERVICE TENANT ISOLATION (P0/P1)
+   - BillingServiceImpl:
+     * Scoped createInvoice() lookups for customer, location, appointment,
+       createdBy, and line-item chargeCodeId by tenantId.
+     * Scoped generateInvoiceFromAppointment() and findInvoiceOrThrow() lookups
+       by tenantId and populated tenantId on generated PaymentInvoiceLink rows.
+     * Scoped postPayment() appointment, customer, invoice, and createdBy
+       lookups by tenantId.
+     * Added allocation validation (rejecting non-positive allocations,
+       allocations exceeding invoice balance, or total over-allocations) and
+       fixed duplicate-payment update logic to adjust paidAmount via delta
+       instead of clobbering other payments on the invoice.
+     * Scoped voidInvoice() voidedBy lookup by tenantId.
+   - PaymentInvoiceLink & InvoiceLineItem:
+     * Added tenantId column mapping and builder support so database composite
+       foreign keys can enforce tenant ownership.
+   - ResourceServiceImpl, VisitTypeServiceImpl, LocationServiceImpl,
+     VisitStatusServiceImpl:
+     * Switched getById() and cross-entity lookups (locationId in
+       ResourceServiceImpl, chargeCodeId in VisitTypeServiceImpl) to
+       findByIdAndTenantId.
+   - UserServiceImpl:
+     * Switched getById() and locationId lookups (create and update) to
+       findByIdAndTenantId.
+     * Added validateRoleChangePermission() to prevent non-SUPER_ADMIN callers
+       from creating, modifying, elevating to, or deactivating SUPER_ADMIN users.
+   - ReminderSchedulerService & ReminderAdminController:
+     * Added checkAndSendRemindersForTenant(UUID tenantId) and scoped manual
+       POST /api/reminders/trigger-now to the authenticated tenant only.
+     * Switched template lookup/delete in ReminderAdminController to
+       findByIdAndTenantId.
+
+4. DTO MASS-ASSIGNMENT PROTECTION, RBAC & SECURITY HARDENING
+   - Added CustomerUpdateRequest DTO with Bean Validation annotations.
+   - Updated CustomerController create/update to accept CustomerUpdateRequest
+     and explicitly map allowed business fields onto the persisted entity,
+     preserving server-managed id, tenantId, and audit fields. Added
+     @PreAuthorize checks for CUSTOMER_VIEW, CUSTOMER_CREATE, CUSTOMER_EDIT.
+   - Added @PreAuthorize permission checks to LocationController
+     (LOCATION_MANAGE), ResourceController (RESOURCE_MANAGE),
+     VisitTypeController (VISIT_TYPE_MANAGE), VisitStatusController
+     (VISIT_TYPE_MANAGE), BillingController (BILLING_VIEW / REPORT_VIEW),
+     RefundController (BILLING_VIEW / REFUND_ISSUE), and UserController GETs.
+   - Updated RoleController, AuthMeController, RefundController, and
+     PermissionService to use findByIdAndTenantId.
+   - Updated GlobalExceptionHandler to map AccessDeniedException to HTTP 403.
+   - Updated PublicController.signup() to seed default tenant roles via
+     RoleSeeder and populate admin.roleName = "SUPER_ADMIN".
+   - Annotated DataSeeder with @Profile("!prod") so demo accounts are not
+     seeded in production.
+   - Updated SecurityConfig to permit /api/billing/webhook (signature-verified
+     in WebhookController).
+   - Updated application.yml (gitignored) prod profile to require
+     ${APP_JWT_SECRET} without a hardcoded dev fallback.
+
+5. FLYWAY MIGRATIONS & DATABASE INTEGRITY
+   - Replaced malformed "V10_tenant subscription fields.sql" with idempotent
+     V21__tenant_subscription_fields.sql.
+   - Added V22__fix_role_permissions_migration.sql to safely migrate legacy V1
+     role_permissions rows into the V11 (role_id, permission_name) schema
+     with row-count verification and users.role_name backfill.
+   - Added V23__composite_tenant_foreign_keys.sql with:
+     * Built-in preflight checks failing loudly if cross-tenant rows exist.
+     * tenant_id backfill on invoice_line_items and payment_invoice_links.
+     * UNIQUE (tenant_id, id) constraints and composite (tenant_id, <fk>)
+       foreign keys across appointments, invoices, invoice_line_items,
+       payments, payment_invoice_links, refunds, resource_schedules, resources,
+       visit_types, users, appointment_notes, appt_charges, and
+       customer_pictures.
+     * Trigger validate_resource_schedule_tenant() enforcing tenant ownership
+       of polymorphic resource_schedules.entity_id references.
+   - Added standalone read-only DBA preflight script:
+     backend/scripts/preflight_tenant_integrity_check.sql.
+
+6. AUTOMATED TESTS & VERIFICATION
+   - Added TenantIsolationServiceTest (10 tests) and TenantIsolationControllerTest
+     (5 tests) covering cross-tenant appointment, billing, SOAP notes,
+     appointment charges, resource schedule, customer DTO, resource/visit-type/
+     location/user, privilege escalation, reminder trigger, payment date range,
+     and signup fixes.
+   - Verified with `mvn -f backend/pom.xml -o test`:
+     15 tests run, 0 failures, 0 errors, 0 skipped (BUILD SUCCESS).
+
+7. LOCAL PAYMENT DATE & BILLING PAYMENTS VISIBILITY FIXES
+   - Added frontend local date helper (frontend/src/app/shared/utils/date.utils.ts)
+     with localDateStr() and localMonthStr() to replace UTC-based
+     new Date().toISOString().slice(...) calls across QuickPayDialogComponent,
+     AppointmentDialogComponent, ScheduleComponent, PaymentFormComponent,
+     InvoiceListComponent, RefundListComponent, ReportsComponent,
+     CustomerListComponent, and ResourceHoursComponent (fixing tomorrow's date
+     appearing late in the evening).
+   - Updated BillingServiceImpl.getPayments() so queries without date bounds
+     return all tenant payments via findByTenantIdOrderByPaymentDateDesc()
+     (instead of capping at LocalDate.now()), and single-sided from/to filters
+     work cleanly.
+   - Updated PaymentFormComponent to pass dateFrom/dateTo query params to
+     GET /api/payments and reload on date changes and filter clears.
+   - Fixed BillingServiceImpl.postPayment() lambda effectively-final variable
+     error using sortedIdsToLock.
+
+8. ADD PAYMENT & SELECT INVOICES MODAL FIXES
+   - Removed (mousedown)="$event.preventDefault()" from .crm-overlay wrappers
+     in PaymentFormComponent so inputs inside Add Payment and Select Invoices
+     receive focus and allow typing normally.
+   - Updated PaymentFormComponent.confirmPicker() to validate that selected
+     invoices belong to the same patient and automatically populate the
+     Customer/Patient selection and display name on the Add Payment modal.
+   - Added VOID invoice filtering, picker reset on open, and fresh invoice list
+     loading when opening Add Payment.
+
+9. MINI-CALENDAR UTC DATE PARSING FIX
+   - Added parseLocalDate() in frontend/src/app/shared/utils/date.utils.ts.
+   - Updated ScheduleComponent.miniCalCells() to parse a.apptDate with
+     parseLocalDate() instead of new Date(a.apptDate) (which parsed
+     YYYY-MM-DD as UTC midnight and shifted appointment indicator dots to the
+     previous day in negative-UTC-offset timezones like EST).
+
+10. SCHEDULE SCROLL START TIME PRIORITY
+   - Updated ScheduleComponent to render ALL_HOURS (0-23) and position the
+     Day/Week grid scroll at targetStartHour():
+     * Prioritizes the earliest configured Resource Hours start time across
+       currently selected (visible) resources and staff (preferring the viewed
+       day's open schedule, falling back to any open day in the effective range).
+     * Falls back to 6:00 AM when no Resource Hours are configured for the
+       selected resources/staff.
+     * Re-positions scroll on init, date/location navigation, view switch, and
+       resource/staff selection toggles without disrupting manual scroll on
+       background 120s refreshes.
+
+11. INACTIVE PATIENT BOOKING BLOCK & APPOINTMENT / PATIENT AUDIT LOGS
+   - Blocked inactive patients from being booked into new appointments:
+     * Updated CustomerRepository.search() and CustomerController.search() with
+       an optional `activeOnly` query parameter (`defaultValue = "false"`).
+     * Updated AppointmentDialogComponent customer lookup and focus search to
+       pass `activeOnly=true`, filter out inactive patients, and guard
+       selection.
+     * Enforced active-patient validation in AppointmentServiceImpl.buildAppointment()
+       whenever booking a new appointment or changing the customer on an existing
+       appointment, throwing BusinessException for inactive patients.
+   - Added persistent entity audit logging backed by the `audit_logs` table:
+     * Added AuditLog model, AuditLogRepository, AuditLogResponse DTO,
+       AuditLogService (recording CREATED / UPDATED / DELETED events with old/new
+       JSON diffs and user display name resolution, plus fallback synthesis from
+       entity created_by/updated_by/deleted_by metadata), and AuditLogController
+       (`GET /api/audit-logs?entityType=...&entityId=...`) with permission and
+       tenant-ownership enforcement.
+     * Recorded CREATED, UPDATED (field diffs), and DELETED (cancellation +
+       deletedBy/deletedAt metadata) audit logs in AppointmentServiceImpl.
+     * Recorded CREATED and UPDATED (demographics diffs) audit logs in
+       CustomerController.
+   - Updated AuditLogsDialogComponent in AppointmentDialogComponent to fetch
+     `/api/audit-logs` and render entries in a tabular format (`Action`, `Who`,
+     `When`, `Details`), removing the placeholder text
+     `'Full audit trail available in the Admin → Audit Logs screen (coming soon).'`.
+   - Added a `Logs` button in CustomerListComponent (patient demographics modal
+     sidebar) opening AuditLogsDialogComponent for the selected patient.
+   - Normalized `chargeAmount` BigDecimal scale (`setScale(2, HALF_UP)`) in
+     AppointmentServiceImpl.buildAppointment() and snapshotOf() so numerically
+     identical amounts (`100` vs `100.00`) do not record spurious `chargeAmount`
+     diffs, and updated AppointmentDialogComponent.openLogs() to open the Logs
+     dialog read-only without saving/closing the appointment.
+   - Fixed Angular Material CDK overlay stacking in frontend/src/styles.scss
+     (adding full-viewport fixed/inset positioning for .cdk-overlay-container,
+     .cdk-overlay-backdrop, and .cdk-global-overlay-wrapper) so opening Audit
+     Logs on top of the appointment dialog renders centered above it rather
+     than stacking below it in normal flow.
+   - Added unit tests in TenantIsolationServiceTest (13 tests) and
+     TenantIsolationControllerTest (7 tests) verifying all changes; verified
+     with `mvn -f backend/pom.xml -o clean test`: 20 tests run, 0 failures,
+     0 errors, 0 skipped (BUILD SUCCESS).
+
+12. INVOICE, PAYMENT & REFUND AUDIT LOGS
+   - Extended backend audit log support to INVOICE, PAYMENT, and REFUND records:
+     * Updated AuditLogRepository and AuditLogResponse (added `entityLabel` and
+       entity-type query without entityId).
+     * Updated AuditLogService to support `INVOICE`, `PAYMENT`, and `REFUND`
+       lookups (both per-record and all-records-by-type, including legacy
+       row synthesis for pre-existing records and preserved labels for voided
+       refunds).
+     * Updated AuditLogController (`GET /api/audit-logs`) to accept optional
+       `entityId`, enforce `BILLING_VIEW` permission, and validate tenant
+       ownership for invoices, payments, and refunds.
+     * Recorded `CREATED`, `UPDATED`, and `DELETED` (voided) events in
+       BillingServiceImpl for invoices (`createInvoice`, `updateInvoice`,
+       `voidInvoice`) and payments (`postPayment` create and update).
+     * Recorded `CREATED` and `DELETED` (voided) events in RefundController
+       for refunds (`issue`, `voidRefund`).
+   - Updated AuditLogsDialogComponent in AppointmentDialogComponent to support
+     screen-wide entity-type logs (`allowAllForType`) with a `Record` column.
+   - Added `Logs` buttons in the footer area across Invoices
+     (InvoiceListComponent list footer & invoice detail footer), Payments
+     (PaymentFormComponent list footer & payment receipt modal footer), and
+     Refunds (RefundListComponent list footer & refund detail modal footer).
+   - Added unit tests in TenantIsolationServiceTest (14 tests) and
+     TenantIsolationControllerTest (9 tests); verified with
+     `mvn -f backend/pom.xml -o test`: 23 tests run, 0 failures, 0 errors,
+     0 skipped (BUILD SUCCESS).
+
+13. COLLECT PAYMENT & VISIT NOTES ADD'L CHARGES UI UPDATES
+   - Updated QuickPayDialogComponent (Collect Payment) in
+     frontend/src/app/features/schedule/appointment-dialog.component.ts:
+     * Replaced the single Amount field with two side-by-side fields:
+       read-only `Charge Amount ($)` (displaying the appointment's actual charge
+       amount) and `Paid Amount ($) *` (loaded from GET /api/appointments/{id}/payment
+       or defaulting to 0 when unpaid, displaying the actual paid amount as-is).
+     * Updated AppointmentController.getPaymentForAppointment() to also return
+       the payment's `reference` field.
+   - Updated VisitNotesDialogComponent (Add'l Charges tab) in
+     frontend/src/app/features/schedule/appointment-dialog.component.ts:
+     * Changed `Unit $` column header to `Unit Fee`.
+     * Changed `Qty` and `Unit Fee` inputs to plain text boxes (`type="text"`,
+       removing up/down spinner arrows) and widened `Qty` (`72px`) and `Unit Fee`
+       (`92px`) so multi-digit numbers display clearly.
+     * Coerced numeric values cleanly in `chargesTotal()` and `save()`.
+
+14. LOCK PATIENT NAME AFTER APPOINTMENT IS SAVED
+   - Froze the Customer/Patient field in AppointmentDialogComponent once an
+     appointment has been saved (`data.appointment` present): disabled the
+     `customerSearch` FormControl, marked the input `readonly` with muted styling,
+     suppressed the customer lookup dropdown, and guarded `onCustFocus()` /
+     `selectCustomer()`.
+   - Enforced immutability on the backend in AppointmentServiceImpl.buildAppointment(),
+     throwing BusinessException if an update request attempts to change `customerId`
+     on an existing saved appointment.
+   - Added unit test `appointmentUpdate_rejectsChangingCustomerOnSavedAppointment`
+     in TenantIsolationServiceTest (15 tests in TenantIsolationServiceTest,
+     9 tests in TenantIsolationControllerTest; 24 tests run cleanly).
+
+15. ADMIN LIBRARY & STANDARDIZED CHARGE MASTER
+   - Added Flyway migration V26__library_charge_codes_and_permissions.sql:
+     * Added `updated_by` column with tenant-aware composite FK on `charge_codes`.
+     * Added `LIBRARY_VIEW` and `LIBRARY_MANAGE` permissions to Permission,
+       RolePermissionMap, RoleController, and backfilled existing SUPER_ADMIN
+       and MANAGER roles in DB.
+   - Added ChargeCodeController (`GET/POST/PUT/DELETE /api/charge-codes`) with
+     RBAC (`LIBRARY_MANAGE` required for mutations), duplicate-code check, and
+     audit logging (`CHARGE_CODE` CREATED / UPDATED / DELETED) via AuditLogService
+     and AuditLogController.
+   - Added Admin -> Library screen (LibraryComponent) with two-panel Roles-style
+     layout (left: Master Lists directory; right: Charge Master table with Charge
+     Code, Description, Units, Charge, `+ Add`, Edit pencil, Trash delete, and
+     Logs modal). Wired `/admin/library` into ShellComponent, shell-nav-items,
+     NavLabelsSettingsComponent, app.routes, and RolesComponent permission labels.
+   - Added ChargeCodePickerDialogComponent and standardized all charge code
+     consumers without free-typing:
+     * Appt Types (VisitTypeListComponent): selects Charge Code from Charge Master
+       and defaults Default Price from Charge Master unitPrice.
+     * Invoices (InvoiceListComponent): `+ Add Line` launches Charge Master
+       picker dialog and displays `Charge Code` non-editable (`readonly`).
+     * Appointment -> Visit Notes -> Add'l Charges (VisitNotesDialogComponent):
+       `+ Add Row` launches Charge Master picker dialog and displays `Code`
+       non-editable (`readonly`).
+   - Added unit tests in TenantIsolationControllerTest (`chargeCodeController_...`);
+     verified with `mvn -f backend/pom.xml -o clean test`: 25 tests run, 0
+     failures, 0 errors, 0 skipped (BUILD SUCCESS).
+
+16. PER-ROW CHARGE MASTER LOGS, PAYMENT DISCOUNT CODES & PAYMENT-TO-INVOICE DISCOUNT PROPAGATION
+   - Moved Charge Master audit logs from the list header/footer to each
+     individual Charge Code row (and the Edit modal) in LibraryComponent,
+     displaying logs scoped solely to that selected Charge Code (`CHARGE_CODE`
+     with `entityId`).
+   - Added Flyway migration V27__discount_codes.sql:
+     * Created `discount_codes` table (`code`, `description`, `discount_type`
+       FLAT/PCT, `discount_value`, tenant composite FKs for `created_by` and
+       `updated_by`).
+     * Added `discount_code_id` & `discount_code` to `invoices`; added
+       `discount_code_id`, `discount_code`, `discount_type`, `discount_value`,
+       and `discount_amount` to `payments`; updated `payments_amount_check`
+       to permit `$0.00` payments when a discount reduces the balance to zero.
+   - Added `DiscountCode` entity, `DiscountCodeRepository`, `DiscountCodeController`
+     (`/api/discount-codes` CRUD with `LIBRARY_MANAGE` RBAC, `PCT <= 100`
+     validation, duplicate code check, and `DISCOUNT_CODE` audit logging),
+     plus `DISCOUNT_CODE` audit support in `AuditLogService` and `AuditLogController`.
+   - Enabled Payment Discount Codes master list in Admin -> Library
+     (`LibraryComponent`) with `Code`, `Description`, `Discount Type` radio buttons
+     (`Flat Amount ($)` vs `Percentage (%)`), Add/Edit/Delete, and per-row
+     `📋 Logs`.
+   - Updated Invoice dialog (`InvoiceListComponent`) & `BillingServiceImpl`:
+     * Replaced manual discount type selector with a `Discount Code` dropdown
+       showing selected code and type badge and applying the discount to the
+       Invoice total.
+     * Enforced `$0.00` floor on both frontend and backend (`computeDiscountAmount`
+       / `recalculateTotals`) so flat or percentage discounts can never reduce
+       total invoice/claim charges below `$0.00`.
+   - Updated Payment collection UI (`QuickPayDialogComponent` & `PaymentFormComponent`)
+     to a 3-line layout:
+     1) `Total Charge Amount ($)` (read-only)
+     2) `Discount` (select Discount Code, auto-applies rules while allowing
+        end-user override of flat amount or percentage, clamped to `$0.00` min due)
+     3) `Paid Amount ($)`
+   - Updated `BillingServiceImpl.postPayment()`, `generateInvoiceFromAppointment()`,
+     and `AppointmentController.getPaymentForAppointment()` so payment discounts
+     carry onto linked invoices (or subsequent invoices generated from the
+     appointment) with accurate `balanceDue`, invoice status, and `INVOICE` audit
+     trail entries.
+   - Added unit tests in TenantIsolationServiceTest
+     (`invoiceDiscountCode_clampsFlatDiscountNeverNegativeAndPaymentPropagatesDiscountToInvoice`)
+     and TenantIsolationControllerTest
+     (`discountCodeController_enforcesTenantIsolationValidationAndAuditLogs`);
+     verified with `mvn -f backend/pom.xml -o clean test`: 27 tests run, 0
+     failures, 0 errors, 0 skipped (BUILD SUCCESS).
+   - Updated `InvoiceListComponent.saveInvoice()` so clicking **Save Invoice**
+     saves the changes and calls `backToList()`, closing the Invoice screen
+     and returning to the refreshed Invoices list.
+
+
+
+
+

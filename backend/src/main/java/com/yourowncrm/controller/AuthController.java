@@ -3,6 +3,7 @@ import com.yourowncrm.dto.request.LoginRequest;
 import com.yourowncrm.dto.response.AuthResponse;
 import com.yourowncrm.security.JwtTokenProvider;
 import com.yourowncrm.service.UserService;
+import com.yourowncrm.repository.RevokedTokenRepository;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,11 +14,14 @@ import org.springframework.web.bind.annotation.*;
 
     private final UserService userService;
     private final JwtTokenProvider jwtProvider;
+    private final RevokedTokenRepository revokedTokenRepository;
 
     @org.springframework.beans.factory.annotation.Autowired
-    public AuthController(UserService userService, JwtTokenProvider jwtProvider) {
+    public AuthController(UserService userService, JwtTokenProvider jwtProvider,
+                          RevokedTokenRepository revokedTokenRepository) {
         this.userService = userService;
         this.jwtProvider = jwtProvider;
+        this.revokedTokenRepository = revokedTokenRepository;
     }
 
     @PostMapping("/login")
@@ -26,22 +30,33 @@ import org.springframework.web.bind.annotation.*;
     }
 
     /**
-     * Logout is stateless (JWT) — there's no server-side session to invalidate.
-     * This endpoint exists purely to record a LOGOUT audit entry.
-     * The frontend should call this before discarding its token.
+     * Revoke the presented JWT in the shared database so it cannot be reused
+     * after logout, including when requests are routed to another instance.
      */
     @PostMapping("/logout")
     public void logout(@RequestHeader(value = "Authorization", required = false) String token) {
-        if (token != null && token.startsWith("Bearer ")) {
-            try {
-                Long userId   = jwtProvider.getUserId(token.substring(7));
-                String username = jwtProvider.getUsername(token.substring(7));
-                AUDIT.info("LOGOUT user={} userId={}", username, userId);
-            } catch (Exception e) {
-                AUDIT.info("LOGOUT (invalid/expired token)");
-            }
-        } else {
+        if (token == null || !token.startsWith("Bearer ")) {
             AUDIT.info("LOGOUT (no token)");
+            return;
         }
+
+        String rawToken = token.substring(7);
+        final Long userId;
+        final String username;
+        final java.util.UUID tokenId;
+        final java.time.Instant expiresAt;
+        try {
+            userId = jwtProvider.getUserId(rawToken);
+            username = jwtProvider.getUsername(rawToken);
+            tokenId = jwtProvider.getTokenId(rawToken);
+            expiresAt = jwtProvider.getExpiration(rawToken).toInstant();
+        } catch (Exception invalidToken) {
+            AUDIT.info("LOGOUT (invalid/expired token)");
+            return;
+        }
+
+        // Do not swallow persistence failures: the caller must know if revocation failed.
+        revokedTokenRepository.revoke(tokenId, expiresAt);
+        AUDIT.info("LOGOUT user={} userId={}", username, userId);
     }
 }

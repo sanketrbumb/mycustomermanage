@@ -4,10 +4,14 @@ import {
 import { CommonModule } from "@angular/common";
 import { FormsModule, ReactiveFormsModule, FormControl } from "@angular/forms";
 import { MatSnackBar, MatSnackBarModule } from "@angular/material/snack-bar";
+import { MatDialog, MatDialogModule } from "@angular/material/dialog";
 import { BillingService } from "../../core/services/billing.service";
 import { AdminService } from "../../core/services/admin.service";
 import { Invoice, InvoiceLineItem } from "../../shared/models/invoice.model";
-import { Customer, VisitType } from "../../shared/models/admin.model";
+import { Customer, VisitType, ChargeCode, DiscountCode } from "../../shared/models/admin.model";
+import { localDateStr } from "../../shared/utils/date.utils";
+import { AuditLogsDialogComponent } from "../schedule/appointment-dialog.component";
+import { ChargeCodePickerDialogComponent } from "../../shared/components/charge-code-picker-dialog.component";
 import { HttpClient } from "@angular/common/http";
 import { environment } from "../../../environments/environment";
 import { Subject, debounceTime, distinctUntilChanged, switchMap, of } from "rxjs";
@@ -24,16 +28,17 @@ const STATUS_LABEL: Record<string, string> = {
 
 // ─── Line item row (editing state) ──────────────────────────────────────────
 interface LineRow {
-  description: string;
-  chargeCode:  string;
-  quantity:    number;
-  unitPrice:   number;
+  description:  string;
+  chargeCodeId?: number | null;
+  chargeCode:   string;
+  quantity:     number;
+  unitPrice:    number;
 }
 
 @Component({
   selector: "app-invoice-list",
   standalone: true,
-  imports: [CommonModule, FormsModule, ReactiveFormsModule, MatSnackBarModule],
+  imports: [CommonModule, FormsModule, ReactiveFormsModule, MatSnackBarModule, MatDialogModule],
   template: `
     <div>
       <!-- ══ LIST VIEW ══ -->
@@ -141,7 +146,9 @@ interface LineRow {
                   </td>
                   <td>{{ inv.grossAmount | currency }}</td>
                   <td style="color:var(--success);">
-                    @if (inv.discountValue > 0) { −{{ inv.discountValue | currency }} }
+                    @if ((inv.discountAmount ?? (inv.grossAmount - inv.netAmount)) > 0) {
+                      −{{ (inv.discountAmount ?? (inv.grossAmount - inv.netAmount)) | currency }}
+                    }
                     @else { — }
                   </td>
                   <td style="font-weight:600;">{{ inv.netAmount | currency }}</td>
@@ -177,6 +184,9 @@ interface LineRow {
               }
             </tbody>
           </table>
+        </div>
+        <div class="screen-footer">
+          <button class="btn btn-outline btn-sm" (click)="openLogs()">📋 Logs</button>
         </div>
       }
 
@@ -328,8 +338,10 @@ interface LineRow {
                         </td>
                         <td>
                           <input class="form-control form-control-sm"
-                                 [(ngModel)]="ln.chargeCode"
-                                 placeholder="SVC-001" style="max-width:95px;"/>
+                                 [value]="ln.chargeCode || '—'"
+                                 readonly
+                                 title="Select charge code via + Add Line"
+                                 style="max-width:105px;background:var(--stone);color:var(--ink-mid);cursor:default;"/>
                         </td>
                         <td>
                           <input type="number" class="form-control form-control-sm"
@@ -370,18 +382,20 @@ interface LineRow {
                     <span>{{ gross | currency }}</span>
                   </div>
                   <div class="tot-row disc-row">
-                    <span>
-                      Discount
-                      <select class="form-control disc-sel" [(ngModel)]="discType" (change)="recalc()">
-                        <option value="NONE">None</option>
-                        <option value="PCT">% off</option>
-                        <option value="FLAT">$ flat</option>
+                    <span style="flex-wrap:wrap;">
+                      Discount Code
+                      <select class="form-control disc-sel" style="width:190px !important;"
+                              [(ngModel)]="discCodeId" (ngModelChange)="onDiscountCodeSelect($event)">
+                        <option [ngValue]="null">— None —</option>
+                        @for (dc of discountCodes(); track dc.id) {
+                          <option [ngValue]="dc.id">{{ dc.code }} — {{ dc.description }}</option>
+                        }
                       </select>
                       @if (discType !== 'NONE') {
-                        <input type="number" class="form-control disc-val"
-                               [(ngModel)]="discValue" (input)="recalc()" min="0"
-                               [placeholder]="discType === 'PCT' ? '0' : '0.00'"/>
-                        <span class="disc-unit">{{ discType === 'PCT' ? '%' : '$' }}</span>
+                        <span class="badge badge-info" style="font-size:11px;">
+                          {{ discCodeStr || 'Custom' }} ·
+                          {{ discType === 'FLAT' ? ('Flat $' + discValue) : (discValue + '% Percentage') }}
+                        </span>
                       }
                     </span>
                     <span style="color:var(--success);">− {{ discount | currency }}</span>
@@ -395,9 +409,9 @@ interface LineRow {
                     <span>{{ detPaid | currency }}</span>
                   </div>
                   <div class="tot-row tot-balance"
-                       [style.color]="(net - detPaid) > 0 ? 'var(--danger)' : 'var(--success)'">
+                       [style.color]="Math.max(0, net - detPaid) > 0 ? 'var(--danger)' : 'var(--success)'">
                     <span>Balance Due</span>
-                    <span>{{ (net - detPaid) | currency }}</span>
+                    <span>{{ Math.max(0, net - detPaid) | currency }}</span>
                   </div>
                 </div>
               </div>
@@ -486,7 +500,7 @@ interface LineRow {
                   <div class="sect-head">Summary</div>
                   <div class="summ-row"><span>Gross</span><span>{{ editInv()!.grossAmount | currency }}</span></div>
                   <div class="summ-row" style="color:var(--success);">
-                    <span>Discount</span><span>− {{ editInv()!.discountValue | currency }}</span>
+                    <span>Discount</span><span>− {{ (editInv()!.discountAmount ?? (editInv()!.grossAmount - editInv()!.netAmount)) | currency }}</span>
                   </div>
                   <div class="summ-row summ-net"><span>Net</span><span>{{ editInv()!.netAmount | currency }}</span></div>
                   <div class="summ-row" style="color:var(--success);">
@@ -498,6 +512,17 @@ interface LineRow {
                 </div>
               }
             </div>
+          </div>
+          <div class="screen-footer">
+            @if (editInv()) {
+              <button class="btn btn-outline btn-sm" (click)="openLogs(editInv()!)">📋 Logs</button>
+            } @else {
+              <button class="btn btn-outline btn-sm" (click)="openLogs()">📋 Logs</button>
+            }
+            <button class="btn btn-ghost btn-sm" (click)="backToList()">← Back</button>
+            <button class="btn btn-primary btn-sm" (click)="saveInvoice()" [disabled]="saving()">
+              {{ saving() ? "Saving…" : "Save Invoice" }}
+            </button>
           </div>
         </div>
       }
@@ -633,6 +658,8 @@ interface LineRow {
     /* Misc */
     .err-alert { padding:10px 16px; border-radius:var(--radius); font-size:13px;
                  background:#fde8e6; border:1px solid #f5c6c3; color:#9a1f17; }
+    .screen-footer { margin-top:14px; padding:12px 16px; background:#fff; border-radius:var(--radius-lg);
+                     border:1px solid var(--stone-mid); display:flex; justify-content:flex-end; align-items:center; gap:10px; }
   `]
 })
 export class InvoiceListComponent implements OnInit, OnDestroy {
@@ -663,18 +690,22 @@ export class InvoiceListComponent implements OnInit, OnDestroy {
   detDue     = "";
   detNotes   = "";
   detPaid    = 0;
+  discCodeId: number | null = null;
+  discCodeStr = "";
   discType   = "NONE";
   discValue  = 0;
   gross      = 0;
   discount   = 0;
   net        = 0;
   lines: LineRow[] = [];
+  protected readonly Math = Math;
 
   // Payment history for the open invoice
   payHistory = signal<any[]>([]);
 
-  // Visit-type autocomplete in line items
+  // Visit-type autocomplete & Discount Master codes
   visitTypes: VisitType[] = [];
+  discountCodes = signal<DiscountCode[]>([]);
   vtSuggestions = signal<VisitType[]>([]);
   activeLineIdx = -1;
 
@@ -699,12 +730,35 @@ export class InvoiceListComponent implements OnInit, OnDestroy {
     private billSvc: BillingService,
     private adminSvc: AdminService,
     private http: HttpClient,
-    private snack: MatSnackBar
+    private snack: MatSnackBar,
+    private dialog: MatDialog
   ) {}
+
+  openLogs(inv?: Invoice | null) {
+    this.dialog.open(AuditLogsDialogComponent, {
+      width: "820px",
+      maxHeight: "82vh",
+      data: inv
+        ? {
+            entityType: "INVOICE",
+            entityId: inv.id,
+            title: `Invoice Audit Log — ${inv.invoiceNumber}`,
+          }
+        : {
+            entityType: "INVOICE",
+            allowAllForType: true,
+            title: "Invoices Audit Log",
+          },
+    });
+  }
 
   ngOnInit() {
     this.loadInvoices();
     this.adminSvc.getVisitTypes().subscribe(vt => this.visitTypes = vt);
+    this.adminSvc.getDiscountCodes(true).subscribe({
+      next: dcs => this.discountCodes.set(dcs || []),
+      error: () => this.discountCodes.set([])
+    });
 
     // Fast customer search with debounce — same pattern as appointment dialog
     this.custCtrl.valueChanges.pipe(
@@ -769,7 +823,7 @@ export class InvoiceListComponent implements OnInit, OnDestroy {
 
   isOverdue(inv: Invoice): boolean {
     if (!inv.dueDate || inv.status === "PAID" || inv.status === "VOID") return false;
-    return inv.balanceDue > 0 && inv.dueDate < new Date().toISOString().slice(0, 10);
+    return inv.balanceDue > 0 && inv.dueDate < localDateStr();
   }
 
   statusClass(s: string) { return STATUS_CLASS[s] ?? "badge-neutral"; }
@@ -792,12 +846,14 @@ export class InvoiceListComponent implements OnInit, OnDestroy {
   // ── Detail view ───────────────────────────────────────────────────────────────
   newInvoice() {
     this.editInv.set(null);
-    this.detDate   = new Date().toISOString().slice(0, 10);
+    this.detDate   = localDateStr();
     this.detDue    = "";
     this.detNotes  = "";
-    this.detPaid   = 0;
-    this.discType  = "NONE";
-    this.discValue = 0;
+    this.detPaid     = 0;
+    this.discCodeId  = null;
+    this.discCodeStr = "";
+    this.discType    = "NONE";
+    this.discValue   = 0;
     this.lines     = [];
     this.selCust.set(null);
     this.custCtrl.setValue("", { emitEvent: false });
@@ -812,9 +868,11 @@ export class InvoiceListComponent implements OnInit, OnDestroy {
     this.detDate   = inv.invoiceDate;
     this.detDue    = inv.dueDate ?? "";
     this.detNotes  = inv.notes ?? "";
-    this.detPaid   = inv.paidAmount ?? 0;
-    this.discType  = inv.discountType || "NONE";
-    this.discValue = inv.discountValue || 0;
+    this.detPaid     = inv.paidAmount ?? 0;
+    this.discCodeId  = inv.discountCodeId ?? null;
+    this.discCodeStr = inv.discountCode ?? "";
+    this.discType    = inv.discountType || "NONE";
+    this.discValue   = inv.discountValue || 0;
     this.lines     = (inv.lineItems ?? []).map(l => ({
       description: l.description,
       chargeCode:  l.chargeCode ?? "",
@@ -860,7 +918,22 @@ export class InvoiceListComponent implements OnInit, OnDestroy {
 
   // ── Line items ────────────────────────────────────────────────────────────────
   addLine() {
-    this.lines.push({ description: "", chargeCode: "", quantity: 1, unitPrice: 0 });
+    const ref = this.dialog.open(ChargeCodePickerDialogComponent, {
+      width: "680px",
+      maxHeight: "82vh",
+    });
+    ref.afterClosed().subscribe((cc: ChargeCode | null) => {
+      if (!cc) return;
+      const qty = cc.unit && Number(cc.unit) > 0 ? Number(cc.unit) : 1;
+      this.lines.push({
+        description:  cc.description,
+        chargeCodeId: cc.id,
+        chargeCode:   cc.code,
+        quantity:     qty,
+        unitPrice:    Number(cc.unitPrice ?? 0),
+      });
+      this.recalc();
+    });
   }
   removeLine(i: number) { this.lines.splice(i, 1); this.recalc(); }
 
@@ -875,19 +948,40 @@ export class InvoiceListComponent implements OnInit, OnDestroy {
   onLineBlur() { setTimeout(() => { this.vtSuggestions.set([]); this.activeLineIdx = -1; }, 200); }
 
   applyVtToLine(i: number, vt: VisitType) {
-    this.lines[i].description = vt.name;
-    this.lines[i].unitPrice   = vt.defaultPrice ?? 0;
-    this.lines[i].chargeCode  = (vt as any).chargeCodeStr ?? "";
+    this.lines[i].description  = vt.name;
+    this.lines[i].unitPrice    = vt.defaultPrice ?? 0;
+    this.lines[i].chargeCodeId = vt.chargeCode?.id ?? null;
+    this.lines[i].chargeCode   = vt.chargeCode?.code ?? "";
     this.vtSuggestions.set([]);
     this.activeLineIdx = -1;
     this.recalc();
   }
 
+  onDiscountCodeSelect(codeId: number | null) {
+    if (codeId == null) {
+      this.discCodeId = null;
+      this.discCodeStr = "";
+      this.discType = "NONE";
+      this.discValue = 0;
+      this.recalc();
+      return;
+    }
+    const match = this.discountCodes().find(d => d.id === codeId);
+    if (match) {
+      this.discCodeId = match.id;
+      this.discCodeStr = match.code;
+      this.discType = match.discountType;
+      this.discValue = Number(match.discountValue ?? 0);
+      this.recalc();
+    }
+  }
+
   recalc() {
     this.gross    = this.lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
-    this.discount = this.discType === "PCT"  ? this.gross * this.discValue / 100
-                  : this.discType === "FLAT" ? Math.min(this.discValue, this.gross)
+    const rawDisc = this.discType === "PCT"  ? this.gross * (this.discValue / 100)
+                  : this.discType === "FLAT" ? Math.max(0, this.discValue)
                   : 0;
+    this.discount = Math.min(Math.max(0, rawDisc), this.gross);
     this.net      = Math.max(0, this.gross - this.discount);
   }
 
@@ -901,17 +995,20 @@ export class InvoiceListComponent implements OnInit, OnDestroy {
     this.detError.set("");
 
     const payload: any = {
-      customerId:    this.selCust()!.id,
-      dueDate:       this.detDue || null,
-      discountType:  this.discType,
-      discountValue: this.discValue,
-      notes:         this.detNotes,
+      customerId:     this.selCust()!.id,
+      dueDate:        this.detDue || null,
+      discountCodeId: this.discCodeId,
+      discountCode:   this.discCodeStr || null,
+      discountType:   this.discType,
+      discountValue:  this.discValue,
+      notes:          this.detNotes,
       lineItems:     valid.map(l => ({
-        description: l.description,
-        chargeCode:  l.chargeCode || null,
-        quantity:    l.quantity,
-        unitPrice:   l.unitPrice,
-        totalPrice:  l.quantity * l.unitPrice,
+        description:  l.description,
+        chargeCodeId: l.chargeCodeId ?? null,
+        chargeCode:   l.chargeCode || null,
+        quantity:     l.quantity,
+        unitPrice:    l.unitPrice,
+        totalPrice:   l.quantity * l.unitPrice,
       })),
     };
 
@@ -920,12 +1017,10 @@ export class InvoiceListComponent implements OnInit, OnDestroy {
       : this.billSvc.createInvoice(payload);
 
     req.subscribe({
-      next: (saved: Invoice) => {
+      next: () => {
         this.saving.set(false);
-        this.editInv.set(saved);
-        this.detPaid   = saved.paidAmount ?? 0;
-        this.payAmt    = saved.balanceDue > 0 ? saved.balanceDue : 0;
         this.snack.open("Invoice saved.", "×", { duration: 2500 });
+        this.backToList();
       },
       error: e => {
         this.saving.set(false);
@@ -969,7 +1064,7 @@ export class InvoiceListComponent implements OnInit, OnDestroy {
       amount:      this.payAmt,
       method:      this.payMethod,
       reference:   this.payRef,
-      paymentDate: new Date().toISOString().slice(0, 10),
+      paymentDate: localDateStr(),
     }).subscribe({
       next: () => {
         this.paySaving.set(false);
@@ -1011,7 +1106,7 @@ export class InvoiceListComponent implements OnInit, OnDestroy {
       amount:      this.payAmt,
       method:      this.payMethod,
       reference:   this.payRef,
-      paymentDate: new Date().toISOString().slice(0, 10),
+      paymentDate: localDateStr(),
     }).subscribe({
       next: () => {
         this.paySaving.set(false);

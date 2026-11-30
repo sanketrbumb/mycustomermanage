@@ -19,6 +19,7 @@ export const routes: Routes = [
       { path: "admin/customers",       canActivate: [permissionGuard("CUSTOMER_VIEW")],       loadComponent: () => import("./features/admin/customers/customer-list.component").then(m => m.CustomerListComponent) },
       { path: "admin/resource-hours",  canActivate: [permissionGuard("RESOURCE_MANAGE")],     loadComponent: () => import("./features/admin/resource-hours/resource-hours.component").then(m => m.ResourceHoursComponent) },
       { path: "admin/settings",        canActivate: [permissionGuard("SETTINGS_VIEW")],       loadComponent: () => import("./features/admin/settings/settings.component").then(m => m.SettingsComponent) },
+      { path: "admin/library",         canActivate: [permissionGuard("LIBRARY_VIEW", "LIBRARY_MANAGE")], loadComponent: () => import("./features/admin/library/library.component").then(m => m.LibraryComponent) },
       { path: "admin/roles",           canActivate: [permissionGuard("SUBSCRIPTION_MANAGE")], loadComponent: () => import("./features/admin/roles/roles.component").then(m => m.RolesComponent) },
       { path: "billing/invoices",      canActivate: [permissionGuard("BILLING_VIEW")],        loadComponent: () => import("./features/billing/invoice-list.component").then(m => m.InvoiceListComponent) },
       { path: "billing/payments",      canActivate: [permissionGuard("BILLING_VIEW")],        loadComponent: () => import("./features/billing/payment-form.component").then(m => m.PaymentFormComponent) },

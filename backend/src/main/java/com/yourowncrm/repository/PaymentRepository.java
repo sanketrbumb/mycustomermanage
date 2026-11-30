@@ -2,6 +2,7 @@ package com.yourowncrm.repository;
 
 import com.yourowncrm.model.Payment;
 import org.springframework.data.jpa.repository.*;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
@@ -10,7 +11,7 @@ import java.util.List;
 import java.util.UUID;
 
 @Repository
-public interface PaymentRepository extends JpaRepository<Payment, Long> {
+public interface PaymentRepository extends TenantScopedRepository<Payment> {
 
     @Query("""
         SELECT p FROM Payment p
@@ -42,6 +43,15 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
             @Param("tenantId") UUID tenantId,
             @Param("apptId")   Long apptId);
 
-    @Query("SELECT COALESCE(MAX(CAST(SUBSTRING(p.paymentNumber, 5) AS INTEGER)), 0) FROM Payment p WHERE p.tenantId = :tenantId")
-    int findMaxPaymentSequence(@Param("tenantId") UUID tenantId);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Payment p WHERE p.tenantId = :tenantId AND p.appointment.id = :apptId")
+    java.util.Optional<Payment> findByTenantIdAndAppointmentIdForUpdate(
+            @Param("tenantId") UUID tenantId, @Param("apptId") Long apptId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Payment p WHERE p.id = :id AND p.tenantId = :tenantId")
+    java.util.Optional<Payment> findByIdAndTenantIdForUpdate(@Param("id") Long id, @Param("tenantId") UUID tenantId);
+
+    @Query(value = "SELECT nextval('crm_payment_number_seq')", nativeQuery = true)
+    Long nextPaymentNumber();
 }

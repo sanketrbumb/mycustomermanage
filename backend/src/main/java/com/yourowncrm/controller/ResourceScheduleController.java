@@ -1,14 +1,18 @@
 package com.yourowncrm.controller;
 
 import com.yourowncrm.exception.BusinessException;
+import com.yourowncrm.exception.ResourceNotFoundException;
 import com.yourowncrm.model.Location;
 import com.yourowncrm.model.ResourceSchedule;
 import com.yourowncrm.model.enums.EntityType;
 import com.yourowncrm.repository.LocationRepository;
+import com.yourowncrm.repository.ResourceRepository;
 import com.yourowncrm.repository.ResourceScheduleRepository;
+import com.yourowncrm.repository.UserRepository;
 import com.yourowncrm.security.JwtTokenProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -26,14 +30,20 @@ public class ResourceScheduleController {
 
     private final ResourceScheduleRepository repo;
     private final LocationRepository         locationRepo;
+    private final ResourceRepository         resourceRepo;
+    private final UserRepository             userRepo;
     private final JwtTokenProvider           jwtProvider;
 
     @Autowired
     public ResourceScheduleController(ResourceScheduleRepository repo,
                                        LocationRepository locationRepo,
+                                       ResourceRepository resourceRepo,
+                                       UserRepository userRepo,
                                        JwtTokenProvider jwtProvider) {
         this.repo         = repo;
         this.locationRepo = locationRepo;
+        this.resourceRepo = resourceRepo;
+        this.userRepo     = userRepo;
         this.jwtProvider  = jwtProvider;
     }
 
@@ -49,6 +59,7 @@ public class ResourceScheduleController {
             @RequestParam Long entityId) {
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
         EntityType type = EntityType.valueOf(entityType.toUpperCase());
+        validateEntityOwnership(tenantId, type, entityId);
         List<ResourceSchedule> schedules = repo
                 .findByTenantIdAndEntityTypeAndEntityIdOrderByPriorityAsc(tenantId, type, entityId);
 
@@ -66,6 +77,7 @@ public class ResourceScheduleController {
      * many rows at once.
      */
     @PostMapping
+    @PreAuthorize("hasAnyAuthority('RESOURCE_MANAGE','USER_EDIT')")
     @Transactional
     public ResponseEntity<ResourceScheduleResponse> save(
             @RequestHeader("Authorization") String token,
@@ -95,6 +107,7 @@ public class ResourceScheduleController {
      *                              closeTime, locationId, startDate, endDate }, ... ] }
      */
     @PutMapping
+    @PreAuthorize("hasAnyAuthority('RESOURCE_MANAGE','USER_EDIT')")
     @Transactional
     public List<ResourceScheduleResponse> replaceAll(
             @RequestHeader("Authorization") String token,
@@ -104,6 +117,7 @@ public class ResourceScheduleController {
 
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
         EntityType type = EntityType.valueOf(entityType.toUpperCase());
+        validateEntityOwnership(tenantId, type, entityId);
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> rows = (List<Map<String, Object>>) body.get("rows");
@@ -124,7 +138,7 @@ public class ResourceScheduleController {
             s.setTenantId(tenantId);
             s.setEntityType(type);
             s.setEntityId(entityId);
-            applyRowFields(s, row);
+            applyRowFields(tenantId, s, row);
             ResourceSchedule saved = repo.save(s);
             out.add(toResponse(saved));
         }
@@ -132,20 +146,41 @@ public class ResourceScheduleController {
     }
 
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyAuthority('RESOURCE_MANAGE','USER_EDIT')")
     @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    @Transactional
     public void delete(
             @RequestHeader("Authorization") String token,
             @PathVariable Long id) {
-        repo.deleteById(id);
+        UUID tenantId = jwtProvider.getTenantId(token.substring(7));
+        ResourceSchedule schedule = repo.findByIdAndTenantId(id, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("ResourceSchedule", id));
+        validateEntityOwnership(tenantId, schedule.getEntityType(), schedule.getEntityId());
+        repo.delete(schedule);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────
+
+    private void validateEntityOwnership(UUID tenantId, EntityType entityType, Long entityId) {
+        if (entityId == null) {
+            throw new BusinessException("Entity ID is required.");
+        }
+        boolean owned = switch (entityType) {
+            case RESOURCE -> resourceRepo.existsByIdAndTenantId(entityId, tenantId);
+            case STAFF    -> userRepo.existsByIdAndTenantId(entityId, tenantId);
+        };
+        if (!owned) {
+            throw new ResourceNotFoundException(
+                    entityType == EntityType.RESOURCE ? "Resource" : "User", entityId);
+        }
+    }
 
     /** Finds an existing row matching (dayOfWeek, priority) or creates a new one, then applies field updates. */
     private ResourceSchedule upsertOne(UUID tenantId, Map<String, Object> body, List<ResourceSchedule> existingOverride) {
         EntityType entityType = EntityType.valueOf(
                 body.get("entityType").toString().toUpperCase());
         Long entityId  = Long.valueOf(body.get("entityId").toString());
+        validateEntityOwnership(tenantId, entityType, entityId);
         int  priority  = body.containsKey("priority")
                 ? Integer.parseInt(body.get("priority").toString()) : 0;
         String dowStr  = body.get("dayOfWeek").toString().toUpperCase();
@@ -162,12 +197,12 @@ public class ResourceScheduleController {
         schedule.setTenantId(tenantId);
         schedule.setEntityType(entityType);
         schedule.setEntityId(entityId);
-        applyRowFields(schedule, body);
+        applyRowFields(tenantId, schedule, body);
         return schedule;
     }
 
     /** Applies day/time/location/date-range fields from a request row onto an entity. */
-    private void applyRowFields(ResourceSchedule s, Map<String, Object> row) {
+    private void applyRowFields(UUID tenantId, ResourceSchedule s, Map<String, Object> row) {
         int  priority  = row.containsKey("priority")
                 ? Integer.parseInt(row.get("priority").toString()) : 0;
         String dowStr  = row.get("dayOfWeek").toString().toUpperCase();
@@ -196,10 +231,8 @@ public class ResourceScheduleController {
 
         if (hasLocation) {
             Long locationId = Long.valueOf(locIdRaw.toString());
-            Location loc = locationRepo.findById(locationId).orElse(null);
-            if (loc == null) {
-                throw new BusinessException("Selected location not found for " + dow + ".");
-            }
+            Location loc = locationRepo.findByIdAndTenantId(locationId, tenantId)
+                    .orElseThrow(() -> new BusinessException("Selected location not found for " + dow + "."));
             s.setLocation(loc);
         } else {
             s.setLocation(null); // only reachable when the day is closed

@@ -2,10 +2,13 @@ import { Component, OnInit, signal } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { MatSnackBar, MatSnackBarModule } from "@angular/material/snack-bar";
+import { MatDialog, MatDialogModule } from "@angular/material/dialog";
 import { BillingService } from "../../core/services/billing.service";
 import { AdminService } from "../../core/services/admin.service";
 import { Invoice } from "../../shared/models/invoice.model";
-import { Customer, Resource, Location, User } from "../../shared/models/admin.model";
+import { Customer, Resource, Location, User, DiscountCode } from "../../shared/models/admin.model";
+import { localDateStr } from "../../shared/utils/date.utils";
+import { AuditLogsDialogComponent } from "../schedule/appointment-dialog.component";
 
 interface Payment {
   id: number;
@@ -25,7 +28,7 @@ interface Payment {
 @Component({
   selector: "app-payment-form",
   standalone: true,
-  imports: [CommonModule, FormsModule, MatSnackBarModule],
+  imports: [CommonModule, FormsModule, MatSnackBarModule, MatDialogModule],
   template: `
     <div>
       <!-- Header -->
@@ -69,8 +72,8 @@ interface Payment {
             <option [value]="l.id">{{ l.name }}</option>
           }
         </select>
-        <input type="date" class="form-control" [(ngModel)]="dateFrom" style="width:150px;"/>
-        <input type="date" class="form-control" [(ngModel)]="dateTo"   style="width:150px;"/>
+        <input type="date" class="form-control" [(ngModel)]="dateFrom" (ngModelChange)="loadPayments()" style="width:150px;"/>
+        <input type="date" class="form-control" [(ngModel)]="dateTo"   (ngModelChange)="loadPayments()" style="width:150px;"/>
       </div>
 
       <!-- Payments flat table -->
@@ -115,11 +118,14 @@ interface Payment {
           </tbody>
         </table>
       </div>
+      <div class="screen-footer">
+        <button class="btn btn-outline btn-sm" (click)="openLogs()">📋 Logs</button>
+      </div>
     </div>
 
     <!-- ═══ ADD PAYMENT MODAL ═══ -->
     @if (showAdd()) {
-      <div class="crm-overlay" (mousedown)="$event.preventDefault()">
+      <div class="crm-overlay">
         <div class="crm-modal modal-wide" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <h3>Add Payment</h3>
@@ -172,7 +178,7 @@ interface Payment {
                       {{ selectedBalance() | currency }}
                     </div>
                   </div>
-                  <button class="btn btn-outline" (click)="showPicker.set(true)">
+                  <button class="btn btn-outline" (click)="openPicker()">
                     🧾 Select Invoices
                   </button>
                 </div>
@@ -200,19 +206,61 @@ interface Payment {
                        placeholder="e.g. 4242 / Check #101"/>
               </div>
             </div>
-            <div class="g2" style="margin-top:12px;">
+            <div style="display:flex;flex-direction:column;gap:12px;margin-top:12px;">
+              <!-- Line 1: Total Charge Amount -->
               <div class="form-group">
-                <label class="form-label">Total Amount Paid ($) *</label>
-                <input type="number" class="form-control" [(ngModel)]="addAmount"
-                       step="0.01" min="0" (input)="onAmountInput()"/>
+                <label class="form-label">Total Charge Amount ($)</label>
+                <input type="text" class="form-control" [value]="selectedBalance().toFixed(2)" readonly
+                       style="background:var(--stone);color:var(--ink);font-weight:600;"/>
               </div>
-              @if (addMethod === 'CASH') {
-                <div class="form-group">
-                  <label class="form-label">Change Due (Cash)</label>
-                  <input class="form-control" [value]="changeDueDisplay()"
-                         readonly style="background:var(--stone);font-weight:700;color:var(--jade);"/>
+
+              <!-- Line 2: Discount Option -->
+              <div style="padding:12px;background:var(--stone);border-radius:var(--radius);border:1px solid var(--stone-mid);display:flex;flex-direction:column;gap:10px;">
+                <div class="form-group" style="margin:0;">
+                  <label class="form-label">Discount</label>
+                  <select class="form-control" [(ngModel)]="addDiscountCodeId" (ngModelChange)="onAddDiscountCodeChange($event)">
+                    <option [ngValue]="null">— No Discount —</option>
+                    @for (dc of discountCodes(); track dc.id) {
+                      <option [ngValue]="dc.id">
+                        {{ dc.code }} — {{ dc.description }}
+                        ({{ dc.discountType === 'FLAT' ? ('$' + dc.discountValue + ' Flat') : (dc.discountValue + '%') }})
+                      </option>
+                    }
+                  </select>
                 </div>
-              }
+                @if (addDiscountType !== 'NONE') {
+                  <div class="g2" style="align-items:end;">
+                    <div class="form-group" style="margin:0;">
+                      <label class="form-label">
+                        {{ addDiscountType === 'FLAT' ? 'Discount Amount ($)' : 'Discount Percentage (%)' }}
+                      </label>
+                      <input type="number" class="form-control" [(ngModel)]="addDiscountValue"
+                             (ngModelChange)="onAddDiscountValueChange()" step="0.01" min="0"
+                             [max]="addDiscountType === 'PCT' ? 100 : null"/>
+                    </div>
+                    <div style="font-size:12px;color:var(--jade);padding-bottom:8px;">
+                      <div>Applied: <strong>−{{ addDiscountApplied() | currency }}</strong></div>
+                      <div>Final Due: <strong>{{ addFinalDue() | currency }}</strong></div>
+                    </div>
+                  </div>
+                }
+              </div>
+
+              <!-- Line 3: Paid Amount -->
+              <div class="g2">
+                <div class="form-group">
+                  <label class="form-label">Paid Amount ($)</label>
+                  <input type="number" class="form-control" [(ngModel)]="addAmount"
+                         step="0.01" min="0" (input)="onAmountInput()"/>
+                </div>
+                @if (addMethod === 'CASH') {
+                  <div class="form-group">
+                    <label class="form-label">Change Due (Cash)</label>
+                    <input class="form-control" [value]="changeDueDisplay()"
+                           readonly style="background:var(--stone);font-weight:700;color:var(--jade);"/>
+                  </div>
+                }
+              </div>
             </div>
             <div class="form-group" style="margin-top:10px;">
               <label class="form-label">Notes</label>
@@ -237,7 +285,7 @@ interface Payment {
 
     <!-- ═══ INVOICE PICKER ═══ -->
     @if (showPicker()) {
-      <div class="crm-overlay" (mousedown)="$event.preventDefault()">
+      <div class="crm-overlay">
         <div class="crm-modal modal-wide" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <h3>Select Invoices</h3>
@@ -320,6 +368,9 @@ interface Payment {
                 Balance Total: {{ selectedBalance() | currency }}
               </span>
             </div>
+            @if (pickerError()) {
+              <div class="error-alert" style="margin-top:12px;">{{ pickerError() }}</div>
+            }
           </div>
           <div class="modal-footer">
             <button class="btn btn-ghost" (click)="showPicker.set(false)">Cancel</button>
@@ -333,7 +384,7 @@ interface Payment {
 
     <!-- ═══ RECEIPT MODAL ═══ -->
     @if (showReceipt()) {
-      <div class="crm-overlay" (mousedown)="$event.preventDefault()">
+      <div class="crm-overlay">
         <div class="crm-modal modal-sm" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <h3>Payment Receipt</h3>
@@ -389,8 +440,11 @@ interface Payment {
             }
           </div>
           <div class="modal-footer">
-            <button class="btn btn-ghost" (click)="showReceipt.set(false)">Close</button>
+            @if (receiptPayment()) {
+              <button class="btn btn-outline" (click)="openLogs(receiptPayment()!)">📋 Logs</button>
+            }
             <button class="btn btn-outline" (click)="printReceipt()">🖨 Print</button>
+            <button class="btn btn-ghost" (click)="showReceipt.set(false)">Close</button>
           </div>
         </div>
       </div>
@@ -411,6 +465,7 @@ interface Payment {
     .ac-item:hover { background:var(--jade-mist); }
     .ac-sub { font-size:11px;color:var(--ink-light);margin-left:8px; }
     .error-alert { padding:10px 16px;border-radius:var(--radius);font-size:13px;background:#fde8e6;border:1px solid #f5c6c3;color:#9a1f17; }
+    .screen-footer { margin-top:14px;padding:12px 16px;background:#fff;border-radius:var(--radius-lg);border:1px solid var(--stone-mid);display:flex;justify-content:flex-end;align-items:center;gap:10px; }
   `]
 })
 export class PaymentFormComponent implements OnInit {
@@ -419,6 +474,7 @@ export class PaymentFormComponent implements OnInit {
   allResources  = signal<Resource[]>([]);
   allLocations  = signal<Location[]>([]);
   allUsers      = signal<User[]>([]);
+  discountCodes = signal<DiscountCode[]>([]);
   search        = "";
   methodFilter  = "";
   staffSearch   = "";
@@ -435,14 +491,19 @@ export class PaymentFormComponent implements OnInit {
   addCustResults  = signal<Customer[]>([]);
   showAddCustDrop = signal(false);
   selectedCust    = signal<Customer | null>(null);
-  addDate         = new Date().toISOString().slice(0, 10);
+  addDate         = localDateStr();
   addMethod       = "CARD";
   addRef          = "";
   addAmount       = 0;
   addNotes        = "";
+  addDiscountCodeId: number | null = null;
+  addDiscountCode   = "";
+  addDiscountType: "NONE" | "FLAT" | "PCT" = "NONE";
+  addDiscountValue  = 0;
 
   // Invoice picker
   showPicker    = signal(false);
+  pickerError   = signal("");
   pickerSearch  = "";
   pickerStatus  = "";
   selectedInvIds = new Set<number>();
@@ -454,8 +515,27 @@ export class PaymentFormComponent implements OnInit {
   constructor(
     private billSvc: BillingService,
     private adminSvc: AdminService,
-    private snack: MatSnackBar
+    private snack: MatSnackBar,
+    private dialog: MatDialog
   ) {}
+
+  openLogs(p?: Payment | null) {
+    this.dialog.open(AuditLogsDialogComponent, {
+      width: "820px",
+      maxHeight: "82vh",
+      data: p
+        ? {
+            entityType: "PAYMENT",
+            entityId: p.id,
+            title: `Payment Audit Log — ${p.paymentNumber}`,
+          }
+        : {
+            entityType: "PAYMENT",
+            allowAllForType: true,
+            title: "Payments Audit Log",
+          },
+    });
+  }
 
   ngOnInit() {
     this.loadPayments();
@@ -463,10 +543,17 @@ export class PaymentFormComponent implements OnInit {
     this.adminSvc.getResources().subscribe(r => this.allResources.set(r));
     this.adminSvc.getLocations().subscribe(l => this.allLocations.set(l));
     this.adminSvc.getUsers().subscribe(u => this.allUsers.set(u));
+    this.adminSvc.getDiscountCodes(true).subscribe({
+      next: dcs => this.discountCodes.set(dcs || []),
+      error: () => this.discountCodes.set([])
+    });
   }
 
   loadPayments() {
-    this.billSvc.getPayments().subscribe({
+    const params: Record<string, string> = {};
+    if (this.dateFrom) params["from"] = this.dateFrom;
+    if (this.dateTo)   params["to"]   = this.dateTo;
+    this.billSvc.getPayments(params).subscribe({
       next: p  => this.payments.set(p as Payment[]),
       error: () => this.payments.set([])
     });
@@ -491,6 +578,7 @@ export class PaymentFormComponent implements OnInit {
     this.search = ""; this.methodFilter = "";
     this.staffSearch = ""; this.locFilter = "";
     this.dateFrom = ""; this.dateTo = "";
+    this.loadPayments();
   }
 
   staffSuggestions(): string[] {
@@ -515,7 +603,7 @@ export class PaymentFormComponent implements OnInit {
 
   changeDueDisplay(): string {
     const paid  = this.addAmount || 0;
-    const total = this.selectedBalance();
+    const total = this.addFinalDue();
     const change = Math.max(0, paid - total);
     return change > 0 ? change.toLocaleString("en-US", { style: "currency", currency: "USD" }) : "";
   }
@@ -546,9 +634,17 @@ export class PaymentFormComponent implements OnInit {
   }
 
   // ── Invoice picker ────────────────────────────────────────────
+  openPicker() {
+    this.pickerError.set("");
+    this.pickerSearch = "";
+    this.pickerStatus = "";
+    this.showPicker.set(true);
+  }
+
   pickerFiltered(): Invoice[] {
     const custId = this.selectedCust()?.id;
     return this.allInvoices().filter(inv => {
+      if (inv.status === "VOID") return false;
       const q = this.pickerSearch.toLowerCase();
       const matchC = !custId || inv.customerId === custId || q.length > 0;
       const matchQ = !q || inv.invoiceNumber.toLowerCase().includes(q) ||
@@ -559,18 +655,97 @@ export class PaymentFormComponent implements OnInit {
   }
 
   togglePicker(id: number) {
+    this.pickerError.set("");
     this.selectedInvIds.has(id) ? this.selectedInvIds.delete(id) : this.selectedInvIds.add(id);
   }
 
   selectAllPicker() {
+    this.pickerError.set("");
     this.pickerFiltered().forEach(inv => this.selectedInvIds.add(inv.id));
   }
 
-  clearPicker() { this.selectedInvIds.clear(); }
+  clearPicker() {
+    this.pickerError.set("");
+    this.selectedInvIds.clear();
+  }
 
   confirmPicker() {
-    this.addAmount = this.selectedBalance();
+    const selectedInvoices = this.allInvoices().filter(inv => this.selectedInvIds.has(inv.id));
+    const distinctCustomerIds = new Set(selectedInvoices.map(inv => inv.customerId));
+    if (distinctCustomerIds.size > 1) {
+      this.pickerError.set("Selected invoices must belong to the same patient.");
+      return;
+    }
+
+    if (selectedInvoices.length > 0) {
+      const firstInv = selectedInvoices[0];
+      if (!this.selectedCust() || this.selectedCust()!.id !== firstInv.customerId) {
+        const parts = (firstInv.customerFullName ?? "").trim().split(/\s+/);
+        const firstName = parts.slice(0, Math.max(1, parts.length - 1)).join(" ");
+        const lastName = parts.length > 1 ? parts[parts.length - 1] : "";
+        this.selectedCust.set({
+          id: firstInv.customerId,
+          firstName,
+          lastName,
+          active: true,
+        } as Customer);
+        this.addCustSearch = firstInv.customerFullName ?? "";
+        this.adminSvc.getCustomer(firstInv.customerId).subscribe({
+          next: c => {
+            if (this.selectedCust()?.id === c.id) {
+              this.selectedCust.set(c);
+              this.addCustSearch = `${c.lastName}, ${c.firstName}`;
+            }
+          },
+          error: () => { /* fallback customerFullName already set */ }
+        });
+      }
+    }
+
+    this.pickerError.set("");
+    this.addAmount = this.addFinalDue();
     this.showPicker.set(false);
+  }
+
+  onAddDiscountCodeChange(codeId: number | null) {
+    if (codeId == null) {
+      this.addDiscountCodeId = null;
+      this.addDiscountCode   = "";
+      this.addDiscountType   = "NONE";
+      this.addDiscountValue  = 0;
+      this.addAmount = this.addFinalDue();
+      return;
+    }
+    const dc = this.discountCodes().find(d => d.id === codeId);
+    if (dc) {
+      this.addDiscountCodeId = dc.id;
+      this.addDiscountCode   = dc.code;
+      this.addDiscountType   = dc.discountType;
+      this.addDiscountValue  = Number(dc.discountValue ?? 0);
+      this.addAmount = this.addFinalDue();
+    }
+  }
+
+  onAddDiscountValueChange() {
+    if (this.addDiscountType === "PCT" && this.addDiscountValue > 100) {
+      this.addDiscountValue = 100;
+    }
+    if (this.addDiscountValue < 0 || Number.isNaN(this.addDiscountValue)) {
+      this.addDiscountValue = 0;
+    }
+    this.addAmount = this.addFinalDue();
+  }
+
+  addDiscountApplied(): number {
+    const gross = Math.max(0, this.selectedBalance());
+    const val = Math.max(0, Number(this.addDiscountValue) || 0);
+    if (this.addDiscountType === "FLAT") return Math.min(val, gross);
+    if (this.addDiscountType === "PCT") return Math.min(gross, Number(((gross * val) / 100).toFixed(2)));
+    return 0;
+  }
+
+  addFinalDue(): number {
+    return Number(Math.max(0, this.selectedBalance() - this.addDiscountApplied()).toFixed(2));
   }
 
   selectedBalance(): number {
@@ -596,12 +771,17 @@ export class PaymentFormComponent implements OnInit {
     this.selectedCust.set(null);
     this.addCustSearch = "";
     this.selectedInvIds.clear();
-    this.addDate   = new Date().toISOString().slice(0, 10);
+    this.addDate   = localDateStr();
     this.addMethod = "CARD";
     this.addRef    = "";
     this.addAmount = 0;
     this.addNotes  = "";
+    this.addDiscountCodeId = null;
+    this.addDiscountCode   = "";
+    this.addDiscountType   = "NONE";
+    this.addDiscountValue  = 0;
     this.addError.set("");
+    this.billSvc.getInvoices().subscribe(inv => this.allInvoices.set(inv));
     this.showAdd.set(true);
   }
 
@@ -612,7 +792,9 @@ export class PaymentFormComponent implements OnInit {
     if (this.selectedInvIds.size === 0) {
       this.addError.set("Select at least one invoice to link."); return;
     }
-    if (!this.addAmount || this.addAmount <= 0) {
+    const paid = Number(this.addAmount ?? 0);
+    const hasDiscount = this.addDiscountType !== "NONE" && this.addDiscountApplied() > 0;
+    if (paid < 0 || Number.isNaN(paid) || (paid === 0 && !hasDiscount)) {
       this.addError.set("Enter a valid amount."); return;
     }
 
@@ -620,13 +802,17 @@ export class PaymentFormComponent implements OnInit {
     this.addError.set("");
 
     this.billSvc.postPayment({
-      customerId:  this.selectedCust()!.id,
-      invoiceIds:  Array.from(this.selectedInvIds),
-      amount:      this.addAmount,
-      method:      this.addMethod,
-      reference:   this.addRef,
-      paymentDate: this.addDate,
-      notes:       this.addNotes,
+      customerId:     this.selectedCust()!.id,
+      invoiceIds:     Array.from(this.selectedInvIds),
+      amount:         paid,
+      method:         this.addMethod,
+      reference:      this.addRef,
+      paymentDate:    this.addDate,
+      discountCodeId: this.addDiscountCodeId,
+      discountCode:   this.addDiscountCode || null,
+      discountType:   this.addDiscountType,
+      discountValue:  this.addDiscountType === "NONE" ? 0 : Number(this.addDiscountValue || 0),
+      notes:          this.addNotes,
     }).subscribe({
       next: () => {
         this.addSaving.set(false);

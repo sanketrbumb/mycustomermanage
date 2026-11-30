@@ -20,10 +20,12 @@ import java.util.UUID;
 
 
     @GetMapping
+    @PreAuthorize("hasAnyAuthority('USER_VIEW','SCHEDULE_VIEW','APPOINTMENT_VIEW_ANY','APPOINTMENT_VIEW_OWN')")
     public List<User> getAll(@RequestHeader("Authorization") String t) {
         return userService.getAll(tid(t));
     }
     @GetMapping("/{id}")
+    @PreAuthorize("hasAnyAuthority('USER_VIEW','SCHEDULE_VIEW','APPOINTMENT_VIEW_ANY','APPOINTMENT_VIEW_OWN')")
     public User getById(@RequestHeader("Authorization") String t, @PathVariable Long id) {
         return userService.getById(tid(t), id);
     }

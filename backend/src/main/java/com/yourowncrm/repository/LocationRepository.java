@@ -8,7 +8,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public interface LocationRepository extends JpaRepository<Location, Long> {
+public interface LocationRepository extends TenantScopedRepository<Location> {
     Optional<Location> findByTenantIdAndNameIgnoreCase(UUID tenantId, String name);
     List<Location>     findByTenantIdAndActiveTrue(UUID tenantId);
 }

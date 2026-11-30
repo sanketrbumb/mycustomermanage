@@ -7,6 +7,7 @@ import com.yourowncrm.repository.TenantRepository;
 import com.yourowncrm.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.context.annotation.Profile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import java.util.UUID;
@@ -14,6 +15,7 @@ import java.util.logging.Logger;
 import com.yourowncrm.config.RoleSeeder;
 
 @Component
+@Profile("dev")
 public class DataSeeder implements CommandLineRunner {
 
     private static final Logger log = Logger.getLogger(DataSeeder.class.getName());

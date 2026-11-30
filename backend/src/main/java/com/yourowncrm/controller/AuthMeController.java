@@ -60,8 +60,7 @@ public class AuthMeController {
         UUID tenantId = jwt.getTenantId(token.substring(7));
         Long userId   = jwt.getUserId(token.substring(7));
 
-        User user = userRepo.findById(userId)
-            .filter(u -> u.getTenantId().equals(tenantId))
+        User user = userRepo.findByIdAndTenantId(userId, tenantId)
             .orElseThrow(() -> new RuntimeException("User not found"));
 
         Tenant tenant = tenantRepo.findById(tenantId)

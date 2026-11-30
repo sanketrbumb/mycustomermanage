@@ -2,8 +2,11 @@ import { Component, OnInit, signal } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule, ReactiveFormsModule, FormControl } from "@angular/forms";
 import { MatSnackBar, MatSnackBarModule } from "@angular/material/snack-bar";
+import { MatDialog, MatDialogModule } from "@angular/material/dialog";
 import { HttpClient } from "@angular/common/http";
 import { environment } from "../../../environments/environment";
+import { localDateStr, localMonthStr } from "../../shared/utils/date.utils";
+import { AuditLogsDialogComponent } from "../schedule/appointment-dialog.component";
 import { debounceTime, distinctUntilChanged, switchMap, of } from "rxjs";
 import { catchError } from "rxjs/operators";
 
@@ -49,7 +52,7 @@ const REFUND_REASONS = [
 @Component({
   selector: "app-refund-list",
   standalone: true,
-  imports: [CommonModule, FormsModule, ReactiveFormsModule, MatSnackBarModule],
+  imports: [CommonModule, FormsModule, ReactiveFormsModule, MatSnackBarModule, MatDialogModule],
   template: `
     <div>
       <!-- Header -->
@@ -146,6 +149,9 @@ const REFUND_REASONS = [
             }
           </tbody>
         </table>
+      </div>
+      <div class="screen-footer">
+        <button class="btn btn-outline btn-sm" (click)="openLogs()">📋 Logs</button>
       </div>
     </div>
 
@@ -370,10 +376,17 @@ const REFUND_REASONS = [
                     (click)="voidRefund(detailRefund()!)">
               🗑 Void Refund
             </button>
-            <button class="btn btn-outline" (click)="printRefund(detailRefund()!)">
-              🖨 Print Receipt
-            </button>
-            <button class="btn btn-ghost" (click)="showDetail.set(false)">Close</button>
+            <div style="display:flex;gap:8px;align-items:center;">
+              @if (detailRefund()) {
+                <button class="btn btn-outline btn-sm" (click)="openLogs(detailRefund()!)">
+                  📋 Logs
+                </button>
+              }
+              <button class="btn btn-outline" (click)="printRefund(detailRefund()!)">
+                🖨 Print Receipt
+              </button>
+              <button class="btn btn-ghost" (click)="showDetail.set(false)">Close</button>
+            </div>
           </div>
         </div>
       </div>
@@ -413,6 +426,8 @@ const REFUND_REASONS = [
     .detail-lbl { font-size:11px; font-weight:700; text-transform:uppercase;
                   letter-spacing:.05em; color:var(--ink-light); white-space:nowrap; min-width:120px; }
     .detail-val { font-size:14px; color:var(--ink); text-align:right; }
+    .screen-footer { margin-top:14px; padding:12px 16px; background:#fff; border-radius:var(--radius-lg);
+                     border:1px solid var(--stone-mid); display:flex; justify-content:flex-end; align-items:center; gap:10px; }
   `]
 })
 export class RefundListComponent implements OnInit {
@@ -440,7 +455,7 @@ export class RefundListComponent implements OnInit {
   payResults       = signal<Payment[]>([]);
   showPayDrop      = signal(false);
   refAmount        = 0;
-  refDate          = new Date().toISOString().slice(0, 10);
+  refDate          = localDateStr();
   refReason        = "";
   refNotes         = "";
   amountError      = signal("");
@@ -454,8 +469,27 @@ export class RefundListComponent implements OnInit {
 
   constructor(
     private http: HttpClient,
-    private snack: MatSnackBar
+    private snack: MatSnackBar,
+    private dialog: MatDialog
   ) {}
+
+  openLogs(r?: Refund | null) {
+    this.dialog.open(AuditLogsDialogComponent, {
+      width: "820px",
+      maxHeight: "82vh",
+      data: r
+        ? {
+            entityType: "REFUND",
+            entityId: r.id,
+            title: `Refund Audit Log — ${r.refundNumber}`,
+          }
+        : {
+            entityType: "REFUND",
+            allowAllForType: true,
+            title: "Refunds Audit Log",
+          },
+    });
+  }
 
   ngOnInit() {
     this.load();
@@ -491,7 +525,7 @@ export class RefundListComponent implements OnInit {
     const total = refunds.reduce((s, r) => s + (r.amount || 0), 0);
     this.totalRefunded.set(total);
 
-    const thisMonth = new Date().toISOString().slice(0, 7);
+    const thisMonth = localMonthStr();
     const monthly = refunds.filter(r => r.refundDate?.startsWith(thisMonth));
     this.monthCount.set(monthly.length);
     this.monthTotal.set(monthly.reduce((s, r) => s + (r.amount || 0), 0));
@@ -572,7 +606,7 @@ export class RefundListComponent implements OnInit {
     this.paySearch.setValue("", { emitEvent: false });
     this.payResults.set([]);
     this.refAmount = 0;
-    this.refDate   = new Date().toISOString().slice(0, 10);
+    this.refDate   = localDateStr();
     this.refReason = "";
     this.refNotes  = "";
     this.amountError.set("");

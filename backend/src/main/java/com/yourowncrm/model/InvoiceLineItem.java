@@ -1,10 +1,12 @@
 package com.yourowncrm.model;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
+import java.util.UUID;
 
 @Entity @Table(name="invoice_line_items")
 public class InvoiceLineItem {
     @Id @GeneratedValue(strategy=GenerationType.IDENTITY) private Long id;
+    @Column(name="tenant_id", nullable=false) private UUID tenantId;
     @ManyToOne(fetch=FetchType.LAZY) @JoinColumn(name="invoice_id", nullable=false) private Invoice invoice;
     @ManyToOne(fetch=FetchType.LAZY) @JoinColumn(name="charge_code_id") private ChargeCode chargeCode;
     @Column(nullable=false, length=200) private String description;
@@ -16,6 +18,8 @@ public class InvoiceLineItem {
     public InvoiceLineItem() {}
     public Long getId() { return id; }
     public void setId(Long v) { this.id=v; }
+    public UUID getTenantId() { return tenantId; }
+    public void setTenantId(UUID v) { this.tenantId=v; }
     public Invoice getInvoice() { return invoice; }
     public void setInvoice(Invoice v) { this.invoice=v; }
     public ChargeCode getChargeCode() { return chargeCode; }
@@ -35,6 +39,7 @@ public class InvoiceLineItem {
     public static Builder builder() { return new Builder(); }
     public static class Builder {
         private final InvoiceLineItem li = new InvoiceLineItem();
+        public Builder tenantId(UUID v)         { li.tenantId=v; return this; }
         public Builder invoice(Invoice v)       { li.invoice=v; return this; }
         public Builder chargeCode(ChargeCode v) { li.chargeCode=v; return this; }
         public Builder description(String v)    { li.description=v; return this; }

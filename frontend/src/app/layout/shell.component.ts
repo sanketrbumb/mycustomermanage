@@ -156,6 +156,7 @@ export class ShellComponent {
         { icon: "🔄", label: "Appt Status",    route: "/admin/visit-statuses", permissions: ["VISIT_TYPE_MANAGE"] },
         { icon: "📍", label: "Locations",      route: "/admin/locations",      permissions: ["LOCATION_MANAGE"] },
         { icon: "🕐", label: "Resource Hours", route: "/admin/resource-hours", permissions: ["RESOURCE_MANAGE"] },
+        { icon: "📚", label: "Library",        route: "/admin/library",        permissions: ["LIBRARY_VIEW", "LIBRARY_MANAGE"] },
         { icon: "🔐", label: "Roles",          route: "/admin/roles",          permissions: ["SUBSCRIPTION_MANAGE"] },
         { icon: "💰", label: "Subscription",   route: "/settings/billing",     permissions: ["SUBSCRIPTION_MANAGE"] },
         { icon: "⚙️", label: "Settings",       route: "/admin/settings",       permissions: ["SETTINGS_VIEW"] },

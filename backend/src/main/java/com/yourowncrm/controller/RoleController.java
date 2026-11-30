@@ -61,6 +61,7 @@ public class RoleController {
             "USER_VIEW", "USER_CREATE", "USER_EDIT", "USER_DEACTIVATE"));
         grouped.put("Admin Config", List.of(
             "RESOURCE_MANAGE", "LOCATION_MANAGE", "VISIT_TYPE_MANAGE",
+            "LIBRARY_VIEW", "LIBRARY_MANAGE",
             "SETTINGS_VIEW", "SETTINGS_EDIT"));
         grouped.put("Reports", List.of("REPORT_VIEW"));
         grouped.put("Subscription", List.of("SUBSCRIPTION_MANAGE"));
@@ -155,8 +156,7 @@ public class RoleController {
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private Role findOwned(UUID tenantId, Long id) {
-        return roleRepo.findById(id)
-            .filter(r -> r.getTenantId().equals(tenantId))
+        return roleRepo.findByIdAndTenantId(id, tenantId)
             .orElseThrow(() -> new BusinessException("Role not found: " + id));
     }
 

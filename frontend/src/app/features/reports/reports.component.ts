@@ -10,6 +10,7 @@ import { MatTableModule } from "@angular/material/table";
 import { MatTooltipModule } from "@angular/material/tooltip";
 import { BillingService } from "../../core/services/billing.service";
 import { ReportSummary } from "../../shared/models/invoice.model";
+import { localDateStr } from "../../shared/utils/date.utils";
 
 @Component({
   selector: "app-reports",
@@ -260,7 +261,7 @@ import { ReportSummary } from "../../shared/models/invoice.model";
 })
 export class ReportsComponent implements OnInit {
   mode          = "DAILY";
-  selectedDate  = new Date().toISOString().slice(0, 10);
+  selectedDate  = localDateStr();
   selectedYear  = new Date().getFullYear();
   selectedMonth = new Date().getMonth() + 1;
 

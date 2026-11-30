@@ -19,6 +19,8 @@ public class Invoice extends BaseEntity {
     @Column(name="invoice_date", nullable=false) private LocalDate invoiceDate = LocalDate.now();
     @Column(name="due_date") private LocalDate dueDate;
     @Column(name="gross_amount", precision=10, scale=2) private BigDecimal grossAmount = BigDecimal.ZERO;
+    @Column(name="discount_code_id") private Long discountCodeId;
+    @Column(name="discount_code", length=30) private String discountCode;
     @Column(name="discount_type", length=10) private String discountType = "NONE";
     @Column(name="discount_value", precision=10, scale=2) private BigDecimal discountValue = BigDecimal.ZERO;
     @Column(name="net_amount", precision=10, scale=2) private BigDecimal netAmount = BigDecimal.ZERO;
@@ -51,6 +53,10 @@ public class Invoice extends BaseEntity {
     public void setDueDate(LocalDate v) { this.dueDate=v; }
     public BigDecimal getGrossAmount() { return grossAmount; }
     public void setGrossAmount(BigDecimal v) { this.grossAmount=v; }
+    public Long getDiscountCodeId() { return discountCodeId; }
+    public void setDiscountCodeId(Long v) { this.discountCodeId=v; }
+    public String getDiscountCode() { return discountCode; }
+    public void setDiscountCode(String v) { this.discountCode=v; }
     public String getDiscountType() { return discountType; }
     public void setDiscountType(String v) { this.discountType=v; }
     public BigDecimal getDiscountValue() { return discountValue; }

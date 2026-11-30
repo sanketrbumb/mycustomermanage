@@ -1,5 +1,5 @@
 import {
-  Component, OnInit, OnDestroy, signal, computed, NgZone
+  Component, OnInit, OnDestroy, signal, computed, NgZone, ViewChild, ElementRef
 } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
@@ -10,6 +10,7 @@ import { AdminService } from "../../core/services/admin.service";
 import { ScheduleStateService } from "../../core/services/schedule-state.service";
 import { Resource, Location, User } from "../../shared/models/admin.model";
 import { Appointment } from "../../shared/models/appointment.model";
+import { localDateStr, parseLocalDate } from "../../shared/utils/date.utils";
 import { AppointmentDialogComponent } from "./appointment-dialog.component";
 import { HttpClient } from "@angular/common/http";
 import { environment } from "../../../environments/environment";
@@ -143,7 +144,7 @@ const PX_PER_MIN = PX_PER_HR / 60;
 
         <!-- ══ DAY VIEW ══ -->
         @if (state.view === 'day') {
-          <div style="flex:1;overflow:auto;background:var(--stone);">
+          <div #dayScroll style="flex:1;overflow:auto;background:var(--stone);">
             <div style="display:flex;min-height:100%;width:100%;">
 
               <!-- Time gutter — shows full visible hour range -->
@@ -259,7 +260,7 @@ const PX_PER_MIN = PX_PER_HR / 60;
 
         <!-- ══ WEEK VIEW ══ -->
         @if (state.view === 'week') {
-          <div style="flex:1;overflow:auto;background:var(--stone);">
+          <div #weekScroll style="flex:1;overflow:auto;background:var(--stone);">
             @if (weekEntity()) {
               <div style="display:flex;min-height:100%;width:100%;">
                 <!-- Time gutter -->
@@ -376,26 +377,29 @@ export class ScheduleComponent implements OnInit, OnDestroy {
   visibleStaffList    = computed(() => this.activeStaff().filter(s => this.state.visibleStaff()[s.id]));
   totalColumns = computed(() => this.visibleResourceList().length + this.visibleStaffList().length);
 
-  // Dynamic hour range — based on working hours of visible resources/staff
-  // Falls back to 7-22 if no schedule data
-  visibleHours = computed(() => {
+  @ViewChild("dayScroll")  dayScroll?: ElementRef<HTMLDivElement>;
+  @ViewChild("weekScroll") weekScroll?: ElementRef<HTMLDivElement>;
+  private pendingAutoScroll = true;
+
+  // Render full 24h day so earlier/outside-hours slots remain reachable by scrolling up,
+  // while initial/filter scroll position starts at the earliest configured Resource Hours
+  // start time (or 6:00 AM if none are configured).
+  visibleHours = computed(() => ALL_HOURS);
+
+  targetStartHour = computed(() => {
     const scheds = this.workingHoursMap();
     const keys = [
       ...this.visibleResourceList().map(r => 'RES_' + r.id),
       ...this.visibleStaffList().map(s => 'STAFF_' + s.id),
     ];
-    if (!keys.length || !scheds.size) return Array.from({ length: 15 }, (_, i) => i + 7);
-
-    let minH = 23, maxH = 8;
+    let earliest: number | null = null;
     keys.forEach(k => {
       const h = scheds.get(k);
-      if (h) { if (h.start < minH) minH = h.start; if (h.end > maxH) maxH = h.end; }
+      if (h && (earliest === null || h.start < earliest)) {
+        earliest = h.start;
+      }
     });
-    // Extend 1 hr before and after, clamp to 0-23
-    minH = Math.max(0, minH - 1);
-    maxH = Math.min(23, maxH + 1);
-    if (minH >= maxH) return Array.from({ length: 15 }, (_, i) => i + 7);
-    return Array.from({ length: maxH - minH + 1 }, (_, i) => i + minH);
+    return earliest !== null ? earliest : 6;
   });
 
   workingHoursMap = signal<Map<string, { start: number; end: number }>>(new Map());
@@ -419,13 +423,14 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     const firstDay = new Date(y, m, 1).getDay();
     const daysInMonth = new Date(y, m + 1, 0).getDate();
     const daysInPrev  = new Date(y, m, 0).getDate();
-    const apptDays = new Set(
-      this.appointments().filter(a => {
-        if (!a.apptDate) return false;
-        const d = new Date(a.apptDate);
-        return d.getMonth() === m && d.getFullYear() === y;
-      }).map(a => new Date(a.apptDate).getDate())
-    );
+    const apptDays = new Set<number>();
+    for (const a of this.appointments()) {
+      if (!a.apptDate) continue;
+      const d = parseLocalDate(a.apptDate);
+      if (d.getMonth() === m && d.getFullYear() === y) {
+        apptDays.add(d.getDate());
+      }
+    }
     const cells: any[] = [];
     for (let i = firstDay - 1; i >= 0; i--)
       cells.push({ key:`p${i}`, label: daysInPrev-i, day:null, month:m-1, year:y, otherMonth:true, isToday:false, isSelected:false, hasAppt:false });
@@ -457,7 +462,7 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     monday.setDate(base.getDate() - (dow === 0 ? 6 : dow - 1));
     return Array.from({ length: 7 }, (_, i) => {
       const d = new Date(monday); d.setDate(monday.getDate() + i);
-      return { date:d, dateStr:d.toISOString().slice(0,10), dow:DAYS_SHORT[d.getDay()], isToday:d.toDateString()===today.toDateString() };
+      return { date:d, dateStr:localDateStr(d), dow:DAYS_SHORT[d.getDay()], isToday:d.toDateString()===today.toDateString() };
     });
   });
 
@@ -486,10 +491,11 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     this.currentDateSig.set(new Date(saved));
     this.miniCalMonth.set(new Date(saved.getFullYear(), saved.getMonth(), 1));
     document.addEventListener("click", this.closeCtxBound);
+    this.pendingAutoScroll = true;
     this.loadLookups();
     // Always load schedule immediately on init — don't wait for lookups
-    this.loadSchedule();
-    this.refreshTimer = setInterval(() => this.loadSchedule(), 120_000);
+    this.loadSchedule(true);
+    this.refreshTimer = setInterval(() => this.loadSchedule(false), 120_000);
   }
 
   ngOnDestroy() {
@@ -544,7 +550,7 @@ export class ScheduleComponent implements OnInit, OnDestroy {
       // Use the date currently shown on the schedule grid, not literally
       // "today" — so navigating to a different date shows that date's bands.
       const viewDate    = this.state.currentDate;
-      const viewDateStr = viewDate.toISOString().slice(0, 10);
+      const viewDateStr = localDateStr(viewDate);
       const dayName = ['SUNDAY','MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY'][viewDate.getDay()];
 
       results.forEach((schedules, i) => {
@@ -569,10 +575,10 @@ export class ScheduleComponent implements OnInit, OnDestroy {
           return true;
         });
 
-        // Working hours range across all days (for dynamic grid range)
-        if (allOpen.length) {
-          const starts = allOpen.map((s: any) => parseInt((s.openTime  ?? "07:00").split(":")[0]));
-          const ends   = allOpen.map((s: any) => parseInt((s.closeTime ?? "19:00").split(":")[0]));
+        const hasWorkingHoursSource = todayScheds.length ? todayScheds : allOpen;
+        if (hasWorkingHoursSource.length) {
+          const starts = hasWorkingHoursSource.map((s: any) => parseInt((s.openTime  ?? "06:00").split(":")[0], 10));
+          const ends   = hasWorkingHoursSource.map((s: any) => parseInt((s.closeTime ?? "19:00").split(":")[0], 10));
           hoursMap.set(key, { start: Math.min(...starts), end: Math.max(...ends) });
         }
 
@@ -595,12 +601,29 @@ export class ScheduleComponent implements OnInit, OnDestroy {
 
       this.workingHoursMap.set(hoursMap);
       this.locationBands.set(bandsMap);
+      if (this.pendingAutoScroll) {
+        this.pendingAutoScroll = false;
+        this.scrollToStartHour();
+      }
     });
   }
 
-  loadSchedule() {
+  private scrollToStartHour() {
+    const baseHour = this.visibleHours()[0] ?? 0;
+    const targetTop = Math.max(0, (this.targetStartHour() - baseHour) * PX_PER_HR);
+    setTimeout(() => {
+      if (this.state.view === "day" && this.dayScroll?.nativeElement) {
+        this.dayScroll.nativeElement.scrollTop = targetTop;
+      } else if (this.state.view === "week" && this.weekScroll?.nativeElement) {
+        this.weekScroll.nativeElement.scrollTop = targetTop;
+      }
+    }, 0);
+  }
+
+  loadSchedule(autoScroll = false) {
+    if (autoScroll) this.pendingAutoScroll = true;
     this.loading.set(true);
-    const date = this.state.currentDate.toISOString().slice(0,10);
+    const date = localDateStr(this.state.currentDate);
     this.apptSvc.getDailySchedule(date, undefined).subscribe({
       next: a  => { this.appointments.set(a); this.loading.set(false); },
       error: () => this.loading.set(false)
@@ -609,6 +632,10 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     // this only ran once at component init (always against "today"), so
     // every other date showed the same bands as whatever day the page first
     // loaded on. Now it recalculates per date navigation.
+    if (!this.state.resources().length && !this.activeStaff().length && this.pendingAutoScroll) {
+      this.pendingAutoScroll = false;
+      this.scrollToStartHour();
+    }
     this.loadWorkingHours();
   }
 
@@ -631,21 +658,21 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     this.state.currentDate = new Date();
     this.currentDateSig.set(new Date(this.state.currentDate));
     this.miniCalMonth.set(new Date(this.state.currentDate.getFullYear(), this.state.currentDate.getMonth(), 1));
-    this.loadSchedule();
+    this.loadSchedule(true);
   }
 
   selectDay(y: number, m: number, d: number) {
     this.state.currentDate = new Date(y, m, d);
     this.currentDateSig.set(new Date(this.state.currentDate));
     this.state.view = "day";
-    this.loadSchedule();
+    this.loadSchedule(true);
   }
 
   jumpToDay(date: Date) {
     this.state.currentDate = new Date(date);
     this.currentDateSig.set(new Date(this.state.currentDate));
     this.state.view = "day";
-    this.loadSchedule();
+    this.loadSchedule(true);
   }
 
   miniCalNav(dir: number) {
@@ -663,8 +690,12 @@ export class ScheduleComponent implements OnInit, OnDestroy {
       return;
     }
     this.state.view = v;
-    if (v === "week") this.loadWeekSchedule();
-    else this.loadSchedule();
+    if (v === "week") {
+      this.loadWeekSchedule();
+      this.scrollToStartHour();
+    } else {
+      this.loadSchedule(true);
+    }
   }
 
   onLocationChange(lId: number | null) {
@@ -683,14 +714,14 @@ export class ScheduleComponent implements OnInit, OnDestroy {
       this.state.resources().filter(r => r.active).forEach(r => { v[r.id] = true; });
     }
     this.state.visibleResources.set(v);
-    this.loadSchedule();
+    this.loadSchedule(true);
   }
 
   // ── Sidebar ───────────────────────────────────────────────────
-  toggleResource(id: number, on: boolean) { this.state.visibleResources.set({ ...this.state.visibleResources(), [id]: on }); }
-  toggleStaff(id: number, on: boolean)    { this.state.visibleStaff.set({ ...this.state.visibleStaff(), [id]: on }); }
-  selectAllRes(on: boolean)   { const v={...this.state.visibleResources()}; this.filteredResources().forEach(r=>{v[r.id]=on;}); this.state.visibleResources.set(v); }
-  selectAllStaff(on: boolean) { const v={...this.state.visibleStaff()};    this.activeStaff().forEach(s=>{v[s.id]=on;});          this.state.visibleStaff.set(v); }
+  toggleResource(id: number, on: boolean) { this.state.visibleResources.set({ ...this.state.visibleResources(), [id]: on }); this.scrollToStartHour(); }
+  toggleStaff(id: number, on: boolean)    { this.state.visibleStaff.set({ ...this.state.visibleStaff(), [id]: on }); this.scrollToStartHour(); }
+  selectAllRes(on: boolean)   { const v={...this.state.visibleResources()}; this.filteredResources().forEach(r=>{v[r.id]=on;}); this.state.visibleResources.set(v); this.scrollToStartHour(); }
+  selectAllStaff(on: boolean) { const v={...this.state.visibleStaff()};    this.activeStaff().forEach(s=>{v[s.id]=on;});          this.state.visibleStaff.set(v); this.scrollToStartHour(); }
 
   // ── Appointment filters ──────────────────────────────────────────────────────
   // An appointment appears under the entity that was selected as the booking
@@ -775,7 +806,7 @@ export class ScheduleComponent implements OnInit, OnDestroy {
         appointment:     appt,
         resourceId:      resourceId ?? null,
         staffId:         staffId    ?? null,
-        defaultDate:     this.state.currentDate.toISOString().slice(0,10),
+        defaultDate:     localDateStr(this.state.currentDate),
         defaultTime:     hour != null ? String(hour).padStart(2,"0")+":00" : undefined,
         activeResources: this.filteredResources(),
         activeStaff:     this.activeStaff(),

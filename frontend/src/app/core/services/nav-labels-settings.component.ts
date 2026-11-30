@@ -18,6 +18,7 @@ const DEFAULTS: { group: string; route: string; label: string; icon: string }[] 
   { group: "Admin",       route: "/admin/visit-statuses",   label: "Appt Status",    icon: "🔄" },
   { group: "Admin",       route: "/admin/locations",        label: "Locations",      icon: "📍" },
   { group: "Admin",       route: "/admin/resource-hours",   label: "Resource Hours", icon: "🕐" },
+  { group: "Admin",       route: "/admin/library",          label: "Library",        icon: "📚" },
   { group: "Admin",       route: "/admin/settings",         label: "Settings",       icon: "⚙️" },
 ];
 

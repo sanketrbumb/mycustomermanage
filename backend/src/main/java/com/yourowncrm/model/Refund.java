@@ -5,6 +5,8 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
+import java.util.ArrayList;
+import java.util.List;
 
 @Entity @Table(name = "refunds")
 public class Refund {
@@ -40,6 +42,9 @@ public class Refund {
     @Column(name = "created_at")
     private Instant createdAt = Instant.now();
 
+    @OneToMany(mappedBy = "refund", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<RefundInvoiceAllocation> invoiceAllocations = new ArrayList<>();
+
     public Refund() {}
 
     public Long      getId()           { return id; }
@@ -60,4 +65,5 @@ public class Refund {
     public User      getCreatedBy()    { return createdBy; }
     public void      setCreatedBy(User v)    { this.createdBy = v; }
     public Instant   getCreatedAt()    { return createdAt; }
+    public List<RefundInvoiceAllocation> getInvoiceAllocations() { return invoiceAllocations; }
 }

@@ -16,11 +16,18 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.DayOfWeek;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Logger;
 
@@ -38,6 +45,7 @@ public class AppointmentServiceImpl implements AppointmentService {
     private final CustomerRepository         customerRepo;
     private final ResourceScheduleRepository scheduleRepo;
     private final ApptChargeRepository       apptChargeRepo;
+    private final AuditLogService            auditLogService;
 
     // Lazy to break the circular dependency: AppointmentServiceImpl → BillingService
     // → AppointmentRepository → (resolved by Spring proxy at first use)
@@ -54,7 +62,8 @@ public class AppointmentServiceImpl implements AppointmentService {
                                    LocationRepository locationRepo,
                                    CustomerRepository customerRepo,
                                    ResourceScheduleRepository scheduleRepo,
-                                   ApptChargeRepository apptChargeRepo) {
+                                   ApptChargeRepository apptChargeRepo,
+                                   AuditLogService auditLogService) {
         this.appointmentRepo = appointmentRepo;
         this.resourceRepo    = resourceRepo;
         this.userRepo        = userRepo;
@@ -64,6 +73,7 @@ public class AppointmentServiceImpl implements AppointmentService {
         this.customerRepo    = customerRepo;
         this.scheduleRepo    = scheduleRepo;
         this.apptChargeRepo  = apptChargeRepo;
+        this.auditLogService = auditLogService;
     }
 
     // ── READ ──────────────────────────────────────────────────────────────
@@ -88,9 +98,10 @@ public class AppointmentServiceImpl implements AppointmentService {
     public AppointmentResponse create(UUID tenantId, Long userId, AppointmentRequest req) {
         validateAndCheckConflicts(tenantId, req);
         Appointment appt = buildAppointment(tenantId, req, new Appointment());
-        userRepo.findById(userId).ifPresent(appt::setCreatedBy);
+        userRepo.findByIdAndTenantId(userId, tenantId).ifPresent(appt::setCreatedBy);
         appt = appointmentRepo.save(appt);
         syncVisitTypeCharge(appt);
+        recordAudit(tenantId, "CREATED", appt.getId(), userId, null, snapshotOf(appt));
         log.info("Appointment " + appt.getId() + " created for tenant " + tenantId);
         return toResponse(appt);
     }
@@ -102,14 +113,32 @@ public class AppointmentServiceImpl implements AppointmentService {
     public AppointmentResponse update(UUID tenantId, Long id, Long userId, AppointmentRequest req) {
         Appointment existing = findOrThrow(tenantId, id);
 
-        // Capture the OLD status before we overwrite it
+        // Capture the OLD status and snapshot before we overwrite them
         VisitStatus oldStatus = existing.getVisitStatus();
+        Map<String, Object> oldSnapshot = snapshotOf(existing);
 
         validateAndCheckConflicts(tenantId, req);
         buildAppointment(tenantId, req, existing);
         existing.setUpdatedBy(userId);
         existing = appointmentRepo.save(existing);
         syncVisitTypeCharge(existing);
+
+        Map<String, Object> newSnapshot = snapshotOf(existing);
+        Map<String, Object> oldDiff = new LinkedHashMap<>();
+        Map<String, Object> newDiff = new LinkedHashMap<>();
+        Set<String> allKeys = new LinkedHashSet<>(oldSnapshot.keySet());
+        allKeys.addAll(newSnapshot.keySet());
+        for (String key : allKeys) {
+            Object oldVal = oldSnapshot.get(key);
+            Object newVal = newSnapshot.get(key);
+            if (!Objects.equals(oldVal, newVal)) {
+                oldDiff.put(key, oldVal);
+                newDiff.put(key, newVal);
+            }
+        }
+        if (!oldDiff.isEmpty()) {
+            recordAudit(tenantId, "UPDATED", existing.getId(), userId, oldDiff, newDiff);
+        }
 
         VisitStatus newStatus = existing.getVisitStatus();
 
@@ -147,11 +176,17 @@ public class AppointmentServiceImpl implements AppointmentService {
             throw new BusinessException("Cannot cancel a terminal appointment (status: "
                     + appt.getVisitStatus().getName() + ")");
         }
+        String prevStatus = appt.getVisitStatus().getName();
         VisitStatus cancelled = statusRepo
                 .findByTenantIdAndNameIgnoreCase(tenantId, "Cancelled")
                 .orElseThrow(() -> new BusinessException("Cancelled visit status not configured"));
         appt.setVisitStatus(cancelled);
+        appt.setDeletedBy(userId);
+        appt.setDeletedAt(Instant.now());
         appointmentRepo.save(appt);
+        recordAudit(tenantId, "DELETED", id, userId,
+                Map.of("status", prevStatus != null ? prevStatus : ""),
+                Map.of("status", cancelled.getName()));
         log.info("Appointment " + id + " cancelled by user " + userId);
     }
 
@@ -172,7 +207,7 @@ public class AppointmentServiceImpl implements AppointmentService {
         if (!req.isAllowDoubleBook()) {
             if (req.getResourceId() != null) {
                 List<Appointment> conflicts = appointmentRepo.findConflictingByResource(
-                        req.getResourceId(), req.getApptDate(),
+                        tenantId, req.getResourceId(), req.getApptDate(),
                         req.getStartTime(), req.getEndTime(), excludeId);
                 if (!conflicts.isEmpty()) {
                     Appointment c = conflicts.get(0);
@@ -193,7 +228,7 @@ public class AppointmentServiceImpl implements AppointmentService {
 
             if (req.getStaffResourceId() != null) {
                 List<Appointment> conflicts = appointmentRepo.findConflictingByStaffResource(
-                        req.getStaffResourceId(), req.getApptDate(),
+                        tenantId, req.getStaffResourceId(), req.getApptDate(),
                         req.getStartTime(), req.getEndTime(), excludeId);
                 if (!conflicts.isEmpty()) {
                     Appointment c = conflicts.get(0);
@@ -274,7 +309,7 @@ public class AppointmentServiceImpl implements AppointmentService {
 
         DayOfWeek dow = req.getApptDate().getDayOfWeek();
         List<ResourceSchedule> schedules = scheduleRepo.findEffectiveSchedules(
-                entityType, entityId, dow, req.getApptDate());
+                tenantId, entityType, entityId, dow, req.getApptDate());
         if (schedules.isEmpty()) return null;
 
         ResourceSchedule effective = schedules.get(0);
@@ -301,10 +336,19 @@ public class AppointmentServiceImpl implements AppointmentService {
 
     private Appointment buildAppointment(UUID tenantId, AppointmentRequest req, Appointment a) {
         a.setTenantId(tenantId);
-        a.setCustomer(customerRepo.findById(req.getCustomerId())
-                .orElseThrow(() -> new ResourceNotFoundException("Customer", req.getCustomerId())));
+        if (a.getId() != null && a.getCustomer() != null
+                && !Objects.equals(a.getCustomer().getId(), req.getCustomerId())) {
+            throw new BusinessException("Patient cannot be changed once the appointment is saved.");
+        }
+        Customer customer = customerRepo.findByIdAndTenantId(req.getCustomerId(), tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Customer", req.getCustomerId()));
+        if (a.getId() == null && !customer.isActive()) {
+            throw new BusinessException("Patient '" + customer.getFirstName() + " " + customer.getLastName()
+                    + "' is inactive and cannot be booked.");
+        }
+        a.setCustomer(customer);
         if (req.getResourceId() != null) {
-            Resource res = resourceRepo.findById(req.getResourceId())
+            Resource res = resourceRepo.findByIdAndTenantId(req.getResourceId(), tenantId)
                     .orElseThrow(() -> new ResourceNotFoundException("Resource", req.getResourceId()));
             if (!res.isActive())
                 throw new BusinessException("Resource '" + res.getName() + "' is inactive and cannot be booked.");
@@ -313,7 +357,7 @@ public class AppointmentServiceImpl implements AppointmentService {
             a.setResource(null);
         }
         if (req.getStaffResourceId() != null) {
-            com.yourowncrm.model.User staffRes = userRepo.findById(req.getStaffResourceId())
+            com.yourowncrm.model.User staffRes = userRepo.findByIdAndTenantId(req.getStaffResourceId(), tenantId)
                     .orElseThrow(() -> new ResourceNotFoundException("User", req.getStaffResourceId()));
             if (!staffRes.isActive())
                 throw new BusinessException("Staff member '" + staffRes.getFirstName() + " " + staffRes.getLastName() + "' is inactive and cannot be booked.");
@@ -322,25 +366,69 @@ public class AppointmentServiceImpl implements AppointmentService {
             a.setStaffResource(null);
         }
         if (req.getStaffId() != null) {
-            userRepo.findById(req.getStaffId()).ifPresent(staff -> {
-                if (!staff.isActive())
-                    throw new BusinessException("Assigned staff '" + staff.getFirstName() + " " + staff.getLastName() + "' is inactive.");
-                a.setStaff(staff);
-            });
+            com.yourowncrm.model.User staff = userRepo.findByIdAndTenantId(req.getStaffId(), tenantId)
+                    .orElseThrow(() -> new ResourceNotFoundException("User", req.getStaffId()));
+            if (!staff.isActive())
+                throw new BusinessException("Assigned staff '" + staff.getFirstName() + " " + staff.getLastName() + "' is inactive.");
+            a.setStaff(staff);
+        } else {
+            a.setStaff(null);
         }
-        if (req.getLocationId() != null)
-            locationRepo.findById(req.getLocationId()).ifPresent(a::setLocation);
-        if (req.getVisitTypeId() != null)
-            visitTypeRepo.findById(req.getVisitTypeId()).ifPresent(a::setVisitType);
-        a.setVisitStatus(statusRepo.findById(req.getVisitStatusId())
+        if (req.getLocationId() != null) {
+            a.setLocation(locationRepo.findByIdAndTenantId(req.getLocationId(), tenantId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Location", req.getLocationId())));
+        } else {
+            a.setLocation(null);
+        }
+        if (req.getVisitTypeId() != null) {
+            a.setVisitType(visitTypeRepo.findByIdAndTenantId(req.getVisitTypeId(), tenantId)
+                    .orElseThrow(() -> new ResourceNotFoundException("VisitType", req.getVisitTypeId())));
+        } else {
+            a.setVisitType(null);
+        }
+        a.setVisitStatus(statusRepo.findByIdAndTenantId(req.getVisitStatusId(), tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("VisitStatus", req.getVisitStatusId())));
         a.setApptDate(req.getApptDate());
         a.setStartTime(req.getStartTime());
         a.setEndTime(req.getEndTime());
         a.setDurationMin((short) ChronoUnit.MINUTES.between(req.getStartTime(), req.getEndTime()));
-        a.setChargeAmount(req.getChargeAmount());
+        a.setChargeAmount(req.getChargeAmount() != null
+                ? req.getChargeAmount().setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
         a.setNotes(req.getNotes());
         return a;
+    }
+
+    private void recordAudit(UUID tenantId, String action, Long entityId, Long userId,
+                             Map<String, Object> oldValue, Map<String, Object> newValue) {
+        if (auditLogService != null) {
+            auditLogService.record(tenantId, action, "APPOINTMENT", entityId, userId, oldValue, newValue);
+        }
+    }
+
+    private Map<String, Object> snapshotOf(Appointment a) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        if (a.getCustomer() != null) {
+            m.put("customer", a.getCustomer().getFirstName() + " " + a.getCustomer().getLastName());
+        }
+        if (a.getApptDate() != null) m.put("apptDate", a.getApptDate().toString());
+        if (a.getStartTime() != null) m.put("startTime", a.getStartTime().toString());
+        if (a.getEndTime() != null) m.put("endTime", a.getEndTime().toString());
+        if (a.getVisitStatus() != null) m.put("status", a.getVisitStatus().getName());
+        if (a.getVisitType() != null) m.put("visitType", a.getVisitType().getName());
+        if (a.getResource() != null) m.put("resource", a.getResource().getName());
+        if (a.getStaffResource() != null) {
+            m.put("staffResource", a.getStaffResource().getFirstName() + " " + a.getStaffResource().getLastName());
+        }
+        if (a.getStaff() != null) {
+            m.put("staff", a.getStaff().getFirstName() + " " + a.getStaff().getLastName());
+        }
+        if (a.getLocation() != null) m.put("location", a.getLocation().getName());
+        if (a.getChargeAmount() != null) {
+            m.put("chargeAmount", a.getChargeAmount().setScale(2, RoundingMode.HALF_UP).toPlainString());
+        }
+        if (a.getNotes() != null && !a.getNotes().isBlank()) m.put("notes", a.getNotes());
+        return m;
     }
 
     /**
@@ -355,7 +443,7 @@ public class AppointmentServiceImpl implements AppointmentService {
             .map(c -> c.getUnitPrice().multiply(c.getQuantity()))
             .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        apptChargeRepo.deleteByAppointmentIdAndSource(appt.getId(), "VISIT_TYPE");
+        apptChargeRepo.deleteByAppointmentIdAndTenantIdAndSource(appt.getId(), appt.getTenantId(), "VISIT_TYPE");
         VisitType vt = appt.getVisitType();
         if (vt == null) return;
 
@@ -380,8 +468,7 @@ public class AppointmentServiceImpl implements AppointmentService {
     }
 
     private Appointment findOrThrow(UUID tenantId, Long id) {
-        return appointmentRepo.findById(id)
-                .filter(a -> a.getTenantId().equals(tenantId))
+        return appointmentRepo.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Appointment", id));
     }
 

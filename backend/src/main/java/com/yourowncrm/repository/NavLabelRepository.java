@@ -9,7 +9,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public interface NavLabelRepository extends JpaRepository<NavLabel, Long> {
+public interface NavLabelRepository extends TenantScopedRepository<NavLabel> {
     List<NavLabel>     findByTenantId(UUID tenantId);
     Optional<NavLabel> findByTenantIdAndRoute(UUID tenantId, String route);
 }

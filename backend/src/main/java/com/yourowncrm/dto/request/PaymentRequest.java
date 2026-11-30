@@ -12,8 +12,12 @@ public class PaymentRequest {
     private Long appointmentId;    // optional — links payment directly to appointment
     private Map<Long, BigDecimal> allocation;
     @NotNull private PaymentMethod method;
-    @NotNull @DecimalMin("0.01") private BigDecimal amount;
+    @NotNull @DecimalMin("0.00") @Digits(integer = 8, fraction = 2) private BigDecimal amount;
     private LocalDate paymentDate;
+    private Long discountCodeId;
+    private String discountCode;
+    private String discountType;
+    private BigDecimal discountValue;
     private String reference;
     private String notes;
     public PaymentRequest() {}
@@ -31,6 +35,14 @@ public class PaymentRequest {
     public void setAmount(BigDecimal v) { this.amount=v; }
     public LocalDate getPaymentDate() { return paymentDate; }
     public void setPaymentDate(LocalDate v) { this.paymentDate=v; }
+    public Long getDiscountCodeId() { return discountCodeId; }
+    public void setDiscountCodeId(Long v) { this.discountCodeId=v; }
+    public String getDiscountCode() { return discountCode; }
+    public void setDiscountCode(String v) { this.discountCode=v; }
+    public String getDiscountType() { return discountType; }
+    public void setDiscountType(String v) { this.discountType=v; }
+    public BigDecimal getDiscountValue() { return discountValue; }
+    public void setDiscountValue(BigDecimal v) { this.discountValue=v; }
     public String getReference() { return reference; }
     public void setReference(String v) { this.reference=v; }
     public String getNotes() { return notes; }

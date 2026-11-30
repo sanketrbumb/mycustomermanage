@@ -6,7 +6,8 @@ import { MatDialog, MatDialogModule } from "@angular/material/dialog";
 import { HttpClient } from "@angular/common/http";
 import { AdminService } from "../../../core/services/admin.service";
 import { Customer, Location, SupportedLanguage } from "../../../shared/models/admin.model";
-import { AllVisitsDialogComponent } from "../../schedule/appointment-dialog.component";
+import { AllVisitsDialogComponent, AuditLogsDialogComponent } from "../../schedule/appointment-dialog.component";
+import { localDateStr } from "../../../shared/utils/date.utils";
 import { environment } from "../../../../environments/environment";
 
 @Component({
@@ -162,12 +163,16 @@ import { environment } from "../../../../environments/environment";
               </div>
             }
 
-            <!-- All Visits button in sidebar -->
+            <!-- All Visits & Logs buttons in sidebar -->
             @if (editing()) {
               <div class="sidebar-divider"></div>
               <button type="button" class="btn btn-outline btn-sm sidebar-all-visits"
                       (click)="openAllVisits()">
                 👁 All Visits
+              </button>
+              <button type="button" class="btn btn-outline btn-sm sidebar-all-visits"
+                      (click)="openLogs()">
+                📋 Logs
               </button>
             }
           </aside>
@@ -583,7 +588,7 @@ export class CustomerListComponent implements OnInit {
   customers = signal<Customer[]>([]);
   states    = signal<{code:string; name:string; country:string}[]>([]);
   languages = signal<SupportedLanguage[]>([]);
-  today     = new Date().toISOString().slice(0, 10);
+  today     = localDateStr();
   search    = "";
   showModal = signal(false);
   editing   = signal(false);
@@ -707,6 +712,19 @@ export class CustomerListComponent implements OnInit {
         customerId:       this.selected.id,
         customerFullName: `${this.selected.firstName} ${this.selected.lastName}`,
         currentApptId:    null,
+      }
+    });
+  }
+
+  openLogs() {
+    if (!this.selected) return;
+    this.dialog.open(AuditLogsDialogComponent, {
+      width: "780px",
+      maxHeight: "82vh",
+      data: {
+        entityType: "CUSTOMER",
+        entityId: this.selected.id,
+        title: `Patient Audit Log — ${this.selected.firstName} ${this.selected.lastName}`,
       }
     });
   }

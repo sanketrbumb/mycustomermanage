@@ -45,6 +45,7 @@ public class BillingController {
     }
 
     @GetMapping("/api/invoices")
+    @PreAuthorize("hasAuthority('BILLING_VIEW')")
     public List<InvoiceResponse> listInvoices(
             @RequestHeader("Authorization") String token,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
@@ -55,6 +56,7 @@ public class BillingController {
     }
 
     @GetMapping("/api/invoices/{id}")
+    @PreAuthorize("hasAuthority('BILLING_VIEW')")
     public InvoiceResponse getInvoice(
             @RequestHeader("Authorization") String token,
             @PathVariable Long id) {
@@ -90,6 +92,7 @@ public class BillingController {
 
     // ── Payments ──────────────────────────────────────────────────────
     @GetMapping("/api/payments")
+    @PreAuthorize("hasAuthority('BILLING_VIEW')")
     public List<com.yourowncrm.dto.response.PaymentResponse> getPayments(
             @RequestHeader("Authorization") String token,
             @RequestParam(required = false) Long invoiceId,
@@ -130,6 +133,7 @@ public class BillingController {
 
     // ── Reports ───────────────────────────────────────────────────────
     @GetMapping("/api/reports/daily")
+    @PreAuthorize("hasAuthority('REPORT_VIEW')")
     public ReportSummary dailyReport(
             @RequestHeader("Authorization") String token,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
@@ -137,6 +141,7 @@ public class BillingController {
     }
 
     @GetMapping("/api/reports/monthly")
+    @PreAuthorize("hasAuthority('REPORT_VIEW')")
     public ReportSummary monthlyReport(
             @RequestHeader("Authorization") String token,
             @RequestParam int year, @RequestParam int month) {
@@ -144,6 +149,7 @@ public class BillingController {
     }
 
     @GetMapping("/api/reports/ytd")
+    @PreAuthorize("hasAuthority('REPORT_VIEW')")
     public ReportSummary ytdReport(
             @RequestHeader("Authorization") String token,
             @RequestParam int year) {

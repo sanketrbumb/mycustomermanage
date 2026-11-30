@@ -2,7 +2,7 @@ import { Injectable } from "@angular/core";
 import { HttpClient } from "@angular/common/http";
 import { Observable } from "rxjs";
 import { environment } from "../../../environments/environment";
-import { User, Resource, VisitType, VisitStatus, Location, Customer, ExternalProvider, ReminderTemplate, SupportedLanguage } from "../../shared/models/admin.model";
+import { User, Resource, VisitType, VisitStatus, Location, Customer, ExternalProvider, ReminderTemplate, SupportedLanguage, ChargeCode, DiscountCode } from "../../shared/models/admin.model";
 
 @Injectable({ providedIn: "root" })
 export class AdminService {
@@ -26,6 +26,34 @@ export class AdminService {
   getVisitTypes():                     Observable<VisitType[]>  { return this.http.get<VisitType[]>(`${this.base}/visit-types`); }
   createVisitType(v: any):             Observable<VisitType>    { return this.http.post<VisitType>(`${this.base}/visit-types`, v); }
   updateVisitType(id: number, v: any): Observable<VisitType>    { return this.http.put<VisitType>(`${this.base}/visit-types/${id}`, v); }
+
+  // ── Library / Charge Codes ────────────────────────────────
+  getChargeCodes(activeOnly = false):  Observable<ChargeCode[]> {
+    return this.http.get<ChargeCode[]>(`${this.base}/charge-codes${activeOnly ? '?activeOnly=true' : ''}`);
+  }
+  createChargeCode(cc: Partial<ChargeCode>): Observable<ChargeCode> {
+    return this.http.post<ChargeCode>(`${this.base}/charge-codes`, cc);
+  }
+  updateChargeCode(id: number, cc: Partial<ChargeCode>): Observable<ChargeCode> {
+    return this.http.put<ChargeCode>(`${this.base}/charge-codes/${id}`, cc);
+  }
+  deleteChargeCode(id: number): Observable<void> {
+    return this.http.delete<void>(`${this.base}/charge-codes/${id}`);
+  }
+
+  // ── Library / Discount Codes ──────────────────────────────
+  getDiscountCodes(activeOnly = false): Observable<DiscountCode[]> {
+    return this.http.get<DiscountCode[]>(`${this.base}/discount-codes${activeOnly ? '?activeOnly=true' : ''}`);
+  }
+  createDiscountCode(dc: Partial<DiscountCode>): Observable<DiscountCode> {
+    return this.http.post<DiscountCode>(`${this.base}/discount-codes`, dc);
+  }
+  updateDiscountCode(id: number, dc: Partial<DiscountCode>): Observable<DiscountCode> {
+    return this.http.put<DiscountCode>(`${this.base}/discount-codes/${id}`, dc);
+  }
+  deleteDiscountCode(id: number): Observable<void> {
+    return this.http.delete<void>(`${this.base}/discount-codes/${id}`);
+  }
 
   // ── Visit Statuses ────────────────────────────────────────
   getVisitStatuses():                  Observable<VisitStatus[]> { return this.http.get<VisitStatus[]>(`${this.base}/visit-statuses`); }

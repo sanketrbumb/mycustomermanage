@@ -13,6 +13,9 @@ import com.yourowncrm.repository.UserRepository;
 import com.yourowncrm.security.JwtTokenProvider;
 import com.yourowncrm.service.UserService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.slf4j.LoggerFactory;
@@ -118,7 +121,7 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional(readOnly=true)
     public User getById(UUID tenantId, Long id) {
-        return userRepo.findById(id).filter(u -> u.getTenantId().equals(tenantId))
+        return userRepo.findByIdAndTenantId(id, tenantId)
             .orElseThrow(() -> new ResourceNotFoundException("User", id));
     }
 
@@ -142,13 +145,16 @@ public class UserServiceImpl implements UserService {
         u.setPasswordHash(encoder.encode(rawPassword));
         u.setFirstName((String) req.get("firstName"));
         u.setLastName((String) req.get("lastName"));
-        assignRole(u, (String) req.getOrDefault("role", "STAFF"));
+        String requestedRole = (String) req.getOrDefault("role", "STAFF");
+        validateRoleChangePermission(null, requestedRole);
+        assignRole(u, requestedRole);
         u.setPhone((String) req.get("phone"));
         u.setActive(req.containsKey("active") ? (Boolean) req.get("active") : true);
         if (req.containsKey("canBookAppts")) u.setCanBookAppts((Boolean) req.get("canBookAppts"));
         if (req.containsKey("locationId") && req.get("locationId") != null) {
             Long locId = ((Number) req.get("locationId")).longValue();
-            locationRepo.findById(locId).ifPresent(u::setLocation);
+            u.setLocation(locationRepo.findByIdAndTenantId(locId, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Location", locId)));
         }
         if (req.containsKey("_createdBy")) u.setCreatedBy((Long) req.get("_createdBy"));
         return userRepo.save(u);
@@ -158,6 +164,11 @@ public class UserServiceImpl implements UserService {
     @Transactional
     public User update(UUID tenantId, Long id, Map<String, Object> req) {
         User u = getById(tenantId, id);
+        if (req.containsKey("role")) {
+            validateRoleChangePermission(u, (String) req.get("role"));
+        } else if (u.getRole() == UserRole.SUPER_ADMIN) {
+            validateRoleChangePermission(u, UserRole.SUPER_ADMIN.name());
+        }
         if (req.containsKey("firstName")) u.setFirstName((String) req.get("firstName"));
         if (req.containsKey("lastName"))  u.setLastName((String) req.get("lastName"));
         if (req.containsKey("email")) {
@@ -169,7 +180,8 @@ public class UserServiceImpl implements UserService {
                 u.setLocation(null);
             } else {
                 Long locId = ((Number) req.get("locationId")).longValue();
-                locationRepo.findById(locId).ifPresent(u::setLocation);
+                u.setLocation(locationRepo.findByIdAndTenantId(locId, tenantId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Location", locId)));
             }
         }
         if (req.containsKey("phone"))     u.setPhone((String) req.get("phone"));
@@ -195,8 +207,33 @@ public class UserServiceImpl implements UserService {
     @Transactional
     public void deactivate(UUID tenantId, Long id) {
         User u = getById(tenantId, id);
+        if (u.getRole() == UserRole.SUPER_ADMIN) {
+            validateRoleChangePermission(u, UserRole.SUPER_ADMIN.name());
+        }
         u.setActive(false);
         userRepo.save(u);
+    }
+
+    /**
+     * Prevents non-SUPER_ADMIN callers (e.g., managers with USER_CREATE / USER_EDIT)
+     * from creating, modifying, or deactivating SUPER_ADMIN accounts.
+     */
+    private void validateRoleChangePermission(User target, String requestedRole) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || auth instanceof org.springframework.security.authentication.AnonymousAuthenticationToken) {
+            throw new AccessDeniedException("An authenticated caller is required to manage privileged roles.");
+        }
+        boolean callerIsSuperAdmin = auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_SUPER_ADMIN".equals(a.getAuthority()));
+        if (callerIsSuperAdmin) {
+            return;
+        }
+        if (target != null && target.getRole() == UserRole.SUPER_ADMIN) {
+            throw new AccessDeniedException("Only SUPER_ADMIN may modify or deactivate a SUPER_ADMIN account.");
+        }
+        if (requestedRole != null && "SUPER_ADMIN".equalsIgnoreCase(requestedRole.trim().replace(" ", "_"))) {
+            throw new AccessDeniedException("Only SUPER_ADMIN may assign the SUPER_ADMIN role.");
+        }
     }
 
     private void assignRole(User u, String roleStr) {

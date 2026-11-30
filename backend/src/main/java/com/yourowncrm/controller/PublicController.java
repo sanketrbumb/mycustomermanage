@@ -1,5 +1,6 @@
 package com.yourowncrm.controller;
 
+import com.yourowncrm.config.RoleSeeder;
 import com.yourowncrm.exception.BusinessException;
 import com.yourowncrm.security.RateLimiter;
 import com.yourowncrm.model.Tenant;
@@ -31,16 +32,19 @@ public class PublicController {
     private final UserRepository   userRepo;
     private final PasswordEncoder  encoder;
     private final RateLimiter      rateLimiter;
+    private final RoleSeeder       roleSeeder;
 
     @Autowired
     public PublicController(TenantRepository tenantRepo,
                             UserRepository userRepo,
                             PasswordEncoder encoder,
-                            RateLimiter rateLimiter) {
+                            RateLimiter rateLimiter,
+                            RoleSeeder roleSeeder) {
         this.tenantRepo   = tenantRepo;
         this.userRepo     = userRepo;
         this.encoder      = encoder;
         this.rateLimiter  = rateLimiter;
+        this.roleSeeder   = roleSeeder;
     }
 
     /** Real-time slug availability check — called as the user types in the signup form */
@@ -90,12 +94,13 @@ public class PublicController {
                 "Username '" + req.getUsername().trim() + "' is already in use. Please choose another.");
         }
 
-        // Create tenant
+        // Create tenant & seed default RBAC roles
         Tenant tenant = new Tenant();
         tenant.setId(UUID.randomUUID());
         tenant.setName(req.getOrgName().trim());
         tenant.setSlug(slug);
         tenant = tenantRepo.save(tenant);
+        roleSeeder.seedDefaultRolesFor(tenant.getId());
 
         // Create SUPER_ADMIN user
         User admin = new User();
@@ -107,6 +112,7 @@ public class PublicController {
         admin.setPhone(req.getPhone() != null ? req.getPhone().trim() : null);
         admin.setPasswordHash(encoder.encode(req.getPassword()));
         admin.setRole(UserRole.SUPER_ADMIN);
+        admin.setRoleName(UserRole.SUPER_ADMIN.name());
         admin.setActive(true);
         admin.setCanBookAppts(true);
         userRepo.save(admin);

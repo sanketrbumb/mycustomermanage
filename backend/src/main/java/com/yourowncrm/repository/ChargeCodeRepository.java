@@ -8,7 +8,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public interface ChargeCodeRepository extends JpaRepository<ChargeCode, Long> {
+public interface ChargeCodeRepository extends TenantScopedRepository<ChargeCode> {
     Optional<ChargeCode> findByTenantIdAndCodeIgnoreCase(UUID tenantId, String code);
     List<ChargeCode>     findByTenantIdAndActiveTrue(UUID tenantId);
+    List<ChargeCode>     findByTenantIdOrderByCodeAsc(UUID tenantId);
+    List<ChargeCode>     findByTenantIdAndActiveTrueOrderByCodeAsc(UUID tenantId);
 }

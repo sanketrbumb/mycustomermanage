@@ -9,7 +9,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public interface ExternalProviderRepository extends JpaRepository<ExternalProvider, Long> {
+public interface ExternalProviderRepository extends TenantScopedRepository<ExternalProvider> {
     List<ExternalProvider> findByTenantId(UUID tenantId);
     Optional<ExternalProvider> findByTenantIdAndProviderType(UUID tenantId, String providerType);
 }

@@ -24,8 +24,7 @@ public class LocationServiceImpl implements LocationService {
 
     @Override
     public Location getById(UUID tenantId, Long id) {
-        return repo.findById(id)
-            .filter(l -> l.getTenantId().equals(tenantId))
+        return repo.findByIdAndTenantId(id, tenantId)
             .orElseThrow(() -> new ResourceNotFoundException("Location", id));
     }
 

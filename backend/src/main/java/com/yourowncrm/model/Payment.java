@@ -17,6 +17,11 @@ public class Payment {
     @Enumerated(EnumType.STRING) @Column(nullable=false, columnDefinition="VARCHAR(10)") private PaymentMethod method = PaymentMethod.CARD;
     @Column(precision=10, scale=2, nullable=false) private BigDecimal amount;
     @Column(name="payment_date", nullable=false) private LocalDate paymentDate = LocalDate.now();
+    @Column(name="discount_code_id") private Long discountCodeId;
+    @Column(name="discount_code", length=30) private String discountCode;
+    @Column(name="discount_type", length=10) private String discountType = "NONE";
+    @Column(name="discount_value", precision=10, scale=2) private BigDecimal discountValue = BigDecimal.ZERO;
+    @Column(name="discount_amount", precision=10, scale=2) private BigDecimal discountAmount = BigDecimal.ZERO;
     @Column(length=100) private String reference;
     @Column(columnDefinition="TEXT") private String notes;
     @ManyToOne(fetch=FetchType.LAZY) @JoinColumn(name="created_by") private User createdBy;
@@ -40,6 +45,16 @@ public class Payment {
     public void setAmount(BigDecimal v) { this.amount=v; }
     public LocalDate getPaymentDate() { return paymentDate; }
     public void setPaymentDate(LocalDate v) { this.paymentDate=v; }
+    public Long getDiscountCodeId() { return discountCodeId; }
+    public void setDiscountCodeId(Long v) { this.discountCodeId=v; }
+    public String getDiscountCode() { return discountCode; }
+    public void setDiscountCode(String v) { this.discountCode=v; }
+    public String getDiscountType() { return discountType; }
+    public void setDiscountType(String v) { this.discountType=v; }
+    public BigDecimal getDiscountValue() { return discountValue; }
+    public void setDiscountValue(BigDecimal v) { this.discountValue=v; }
+    public BigDecimal getDiscountAmount() { return discountAmount; }
+    public void setDiscountAmount(BigDecimal v) { this.discountAmount=v; }
     public String getReference() { return reference; }
     public void setReference(String v) { this.reference=v; }
     public String getNotes() { return notes; }

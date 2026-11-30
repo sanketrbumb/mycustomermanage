@@ -24,6 +24,25 @@ export interface Resource {
   active: boolean;
 }
 
+export interface ChargeCode {
+  id: number;
+  code: string;
+  description: string;
+  category?: string;
+  unit?: string;
+  unitPrice: number;
+  active: boolean;
+}
+
+export interface DiscountCode {
+  id: number;
+  code: string;
+  description: string;
+  discountType: "FLAT" | "PCT";
+  discountValue: number;
+  active: boolean;
+}
+
 export interface VisitType {
   id: number;
   name: string;
@@ -31,7 +50,7 @@ export interface VisitType {
   durationMin: number;
   colorHex: string;
   active: boolean;
-  chargeCode?: { id: number; code: string; description: string; };
+  chargeCode?: ChargeCode;
 }
 
 export interface VisitStatus {

@@ -11,7 +11,10 @@ public class InvoiceRequest {
     private Long locationId;
     private LocalDate dueDate;
     @NotEmpty @Valid private List<LineItemRequest> lineItems;
+    private Long discountCodeId;
+    private String discountCode;
     private String discountType = "NONE";
+    @DecimalMin("0.00") @Digits(integer = 8, fraction = 2)
     private BigDecimal discountValue = BigDecimal.ZERO;
     private String notes;
 
@@ -26,6 +29,10 @@ public class InvoiceRequest {
     public void setDueDate(LocalDate v) { this.dueDate=v; }
     public List<LineItemRequest> getLineItems() { return lineItems; }
     public void setLineItems(List<LineItemRequest> v) { this.lineItems=v; }
+    public Long getDiscountCodeId() { return discountCodeId; }
+    public void setDiscountCodeId(Long v) { this.discountCodeId=v; }
+    public String getDiscountCode() { return discountCode; }
+    public void setDiscountCode(String v) { this.discountCode=v; }
     public String getDiscountType() { return discountType; }
     public void setDiscountType(String v) { this.discountType=v; }
     public BigDecimal getDiscountValue() { return discountValue; }
@@ -37,8 +44,10 @@ public class InvoiceRequest {
         @NotBlank private String description;
         private Long chargeCodeId;
         private String chargeCode;
+        @NotNull @DecimalMin(value = "0.01") @Digits(integer = 6, fraction = 2)
         private BigDecimal quantity = BigDecimal.ONE;
-        @NotNull private BigDecimal unitPrice;
+        @NotNull @DecimalMin(value = "0.00") @Digits(integer = 8, fraction = 2)
+        private BigDecimal unitPrice;
         public LineItemRequest() {}
         public String getDescription() { return description; }
         public void setDescription(String v) { this.description=v; }

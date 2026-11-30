@@ -9,7 +9,7 @@ import org.springframework.stereotype.Repository;
 import java.util.UUID;
 
 @Repository
-public interface CustomerRepository extends JpaRepository<Customer, Long> {
+public interface CustomerRepository extends TenantScopedRepository<Customer> {
 
     /**
      * Native query using ILIKE instead of JPQL's LOWER(x) LIKE LOWER(y).
@@ -28,6 +28,7 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
             SELECT * FROM customers c
             WHERE c.tenant_id = :tenantId
               AND (c.deleted_at IS NULL)
+              AND (:activeOnly = FALSE OR c.active = TRUE)
               AND (
                     c.first_name ILIKE :q
                  OR c.middle_name ILIKE :q
@@ -46,6 +47,7 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
             SELECT COUNT(*) FROM customers c
             WHERE c.tenant_id = :tenantId
               AND (c.deleted_at IS NULL)
+              AND (:activeOnly = FALSE OR c.active = TRUE)
               AND (
                     c.first_name ILIKE :q
                  OR c.middle_name ILIKE :q
@@ -62,5 +64,6 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
         nativeQuery = true)
     Page<Customer> search(@Param("tenantId") UUID tenantId,
                           @Param("q") String q,
+                          @Param("activeOnly") boolean activeOnly,
                           Pageable pageable);
 }

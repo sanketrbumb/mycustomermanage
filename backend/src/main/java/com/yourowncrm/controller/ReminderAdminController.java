@@ -100,8 +100,10 @@ public class ReminderAdminController {
 
     @PostMapping("/trigger-now")
     @PreAuthorize("hasAuthority('SETTINGS_EDIT')")
-    public ResponseEntity<Map<String, Object>> triggerRemindersNow() {
-        int sentCount = schedulerService.checkAndSendReminders();
+    public ResponseEntity<Map<String, Object>> triggerRemindersNow(
+            @RequestHeader("Authorization") String token) {
+        UUID tenantId = jwtProvider.getTenantId(token.substring(7));
+        int sentCount = schedulerService.checkAndSendRemindersForTenant(tenantId);
         Map<String, Object> res = new HashMap<>();
         res.put("success", true);
         res.put("sentCount", sentCount);
@@ -126,8 +128,7 @@ public class ReminderAdminController {
         template.setTenantId(tenantId);
 
         if (template.getId() != null) {
-            ReminderTemplate existing = templateRepo.findById(template.getId())
-                    .filter(t -> t.getTenantId().equals(tenantId))
+            ReminderTemplate existing = templateRepo.findByIdAndTenantId(template.getId(), tenantId)
                     .orElseThrow(() -> new ResourceNotFoundException("ReminderTemplate", template.getId()));
             existing.setName(template.getName());
             existing.setChannel(template.getChannel());
@@ -147,8 +148,7 @@ public class ReminderAdminController {
     public ResponseEntity<Void> deleteTemplate(@RequestHeader("Authorization") String token,
                                                @PathVariable Long id) {
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
-        ReminderTemplate template = templateRepo.findById(id)
-                .filter(t -> t.getTenantId().equals(tenantId))
+        ReminderTemplate template = templateRepo.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("ReminderTemplate", id));
         templateRepo.delete(template);
         return ResponseEntity.ok().build();

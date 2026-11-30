@@ -8,7 +8,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public interface VisitStatusRepository extends JpaRepository<VisitStatus, Long> {
+public interface VisitStatusRepository extends TenantScopedRepository<VisitStatus> {
     Optional<VisitStatus> findByTenantIdAndNameIgnoreCase(UUID tenantId, String name);
     List<VisitStatus>     findByTenantIdOrderBySortOrderAsc(UUID tenantId);
 }

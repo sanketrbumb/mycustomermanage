@@ -24,8 +24,7 @@ public class VisitStatusServiceImpl implements VisitStatusService {
 
     @Override
     public VisitStatus getById(UUID tenantId, Long id) {
-        return repo.findById(id)
-            .filter(s -> s.getTenantId().equals(tenantId))
+        return repo.findByIdAndTenantId(id, tenantId)
             .orElseThrow(() -> new ResourceNotFoundException("VisitStatus", id));
     }
 

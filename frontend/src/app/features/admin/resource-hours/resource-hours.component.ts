@@ -5,6 +5,7 @@ import { MatSnackBar, MatSnackBarModule } from "@angular/material/snack-bar";
 import { HttpClient } from "@angular/common/http";
 import { AdminService } from "../../../core/services/admin.service";
 import { Resource, User, Location } from "../../../shared/models/admin.model";
+import { localDateStr } from "../../../shared/utils/date.utils";
 import { environment } from "../../../../environments/environment";
 import { of } from "rxjs";
 import { catchError } from "rxjs/operators";
@@ -30,7 +31,7 @@ interface HoursConfig {
   days: Record<string, DayHours>;
 }
 
-const todayStr = () => new Date().toISOString().slice(0, 10);
+const todayStr = () => localDateStr();
 
 @Component({
   selector: "app-resource-hours",

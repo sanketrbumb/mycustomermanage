@@ -30,8 +30,7 @@ public class VisitTypeServiceImpl implements VisitTypeService {
 
     @Override
     public VisitType getById(UUID tenantId, Long id) {
-        return repo.findById(id)
-            .filter(v -> v.getTenantId().equals(tenantId))
+        return repo.findByIdAndTenantId(id, tenantId)
             .orElseThrow(() -> new ResourceNotFoundException("VisitType", id));
     }
 
@@ -45,8 +44,11 @@ public class VisitTypeServiceImpl implements VisitTypeService {
         vt.setDurationMin(Short.parseShort(req.getOrDefault("durationMin", "60").toString()));
         vt.setColorHex(req.containsKey("colorHex") ? (String) req.get("colorHex") : "#1a4a3a");
         vt.setActive(true);
-        if (req.containsKey("chargeCodeId") && req.get("chargeCodeId") != null)
-            ccRepo.findById(Long.valueOf(req.get("chargeCodeId").toString())).ifPresent(vt::setChargeCode);
+        if (req.containsKey("chargeCodeId") && req.get("chargeCodeId") != null) {
+            Long ccId = Long.valueOf(req.get("chargeCodeId").toString());
+            vt.setChargeCode(ccRepo.findByIdAndTenantId(ccId, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("ChargeCode", ccId)));
+        }
         if (req.containsKey("_createdBy")) vt.setCreatedBy((Long) req.get("_createdBy"));
         return repo.save(vt);
     }
@@ -59,6 +61,15 @@ public class VisitTypeServiceImpl implements VisitTypeService {
         if (req.containsKey("defaultPrice"))  vt.setDefaultPrice(new BigDecimal(req.get("defaultPrice").toString()));
         if (req.containsKey("durationMin"))   vt.setDurationMin(Short.parseShort(req.get("durationMin").toString()));
         if (req.containsKey("colorHex"))      vt.setColorHex((String) req.get("colorHex"));
+        if (req.containsKey("chargeCodeId")) {
+            if (req.get("chargeCodeId") == null) {
+                vt.setChargeCode(null);
+            } else {
+                Long ccId = Long.valueOf(req.get("chargeCodeId").toString());
+                vt.setChargeCode(ccRepo.findByIdAndTenantId(ccId, tenantId)
+                    .orElseThrow(() -> new ResourceNotFoundException("ChargeCode", ccId)));
+            }
+        }
         return repo.save(vt);
     }
 

@@ -41,6 +41,7 @@ public final class RolePermissionMap {
             Permission.CUSTOMER_CREATE,
             Permission.CUSTOMER_EDIT,
             Permission.USER_VIEW,            // can see staff list, not manage it
+            Permission.LIBRARY_VIEW,         // can view Library master lists read-only
             Permission.REPORT_VIEW,
             Permission.SETTINGS_VIEW,        // can view, not edit
             Permission.MODIFY_MENUS

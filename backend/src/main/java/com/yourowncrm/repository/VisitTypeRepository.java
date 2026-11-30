@@ -8,7 +8,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public interface VisitTypeRepository extends JpaRepository<VisitType, Long> {
+public interface VisitTypeRepository extends TenantScopedRepository<VisitType> {
     Optional<VisitType> findByTenantIdAndNameIgnoreCase(UUID tenantId, String name);
     List<VisitType>     findByTenantIdAndActiveTrue(UUID tenantId);
 }

@@ -1,7 +1,6 @@
 package com.yourowncrm.repository;
 
 import com.yourowncrm.model.ApptCharge;
-import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -12,14 +11,9 @@ import java.util.List;
 import java.util.UUID;
 
 @Repository
-public interface ApptChargeRepository extends JpaRepository<ApptCharge, Long> {
+public interface ApptChargeRepository extends TenantScopedRepository<ApptCharge> {
 
     List<ApptCharge> findByTenantIdAndAppointmentIdOrderBySortOrderAsc(UUID tenantId, Long appointmentId);
-
-    @Modifying
-    @Transactional
-    @Query("DELETE FROM ApptCharge c WHERE c.appointmentId = :apptId AND c.source = :source")
-    void deleteByAppointmentIdAndSource(@Param("apptId") Long apptId, @Param("source") String source);
 
     @Modifying
     @Transactional

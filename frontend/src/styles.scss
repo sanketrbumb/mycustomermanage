@@ -282,13 +282,32 @@ textarea.form-control { resize: vertical; }
 
 
 
-/* ── Dialog panel — force true viewport center ────────────── */
-/* Override Angular Material CDK overlay positioning           */
+/* ── Dialog panel — force true viewport center & stacked layers ── */
+/* Override Angular Material CDK overlay positioning             */
 .cdk-overlay-container {
   position: fixed !important;
-  z-index: 1000 !important;
+  inset: 0 !important;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1050 !important;
+}
+.cdk-overlay-container:empty {
+  display: none;
+}
+.cdk-overlay-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: auto;
+}
+.cdk-overlay-dark-backdrop {
+  background: rgba(0, 0, 0, .32);
 }
 .cdk-global-overlay-wrapper {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 1000;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -296,6 +315,9 @@ textarea.form-control { resize: vertical; }
 }
 .cdk-overlay-pane {
   pointer-events: auto;
+  box-sizing: border-box;
+  z-index: 1000;
+  display: flex;
   max-width: 95vw !important;
   max-height: 90vh !important;
 }
@@ -308,13 +330,4 @@ textarea.form-control { resize: vertical; }
   padding: 0 !important;
   border-radius: var(--radius-lg) !important;
   overflow: hidden !important;
-}
-.cdk-overlay-pane {
-  max-width: 95vw !important;
-}
-/* Override any position offset — dialog must always be centered */
-.cdk-global-overlay-wrapper {
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
 }

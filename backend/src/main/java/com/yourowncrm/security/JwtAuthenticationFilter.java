@@ -16,21 +16,22 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import com.yourowncrm.repository.RevokedTokenRepository;
 
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtTokenProvider tokenProvider;
     private final PermissionService permissionService;
-    private final ServerInstance serverInstance;
+    private final RevokedTokenRepository revokedTokenRepository;
 
     @Autowired
     public JwtAuthenticationFilter(JwtTokenProvider tokenProvider,
                                    PermissionService permissionService,
-                                   ServerInstance serverInstance) {
-        this.tokenProvider     = tokenProvider;
+                                   RevokedTokenRepository revokedTokenRepository) {
+        this.tokenProvider = tokenProvider;
         this.permissionService = permissionService;
-        this.serverInstance    = serverInstance;
+        this.revokedTokenRepository = revokedTokenRepository;
     }
 
     @Override
@@ -39,23 +40,20 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                                     FilterChain chain) throws ServletException, IOException {
         String token = resolveToken(req);
         if (token != null && tokenProvider.validateToken(token)) {
-            // Feature: log out all users on server restart.
-            // Tokens issued before this server started carry an old "srv" claim
-            // that no longer matches — reject them silently (no authentication set).
-            String tokenSrv = tokenProvider.getServerInstanceId(token);
-            if (tokenSrv == null || !tokenSrv.equals(serverInstance.getInstanceId())) {
+            // Revocation is shared in the database, so logout works across all
+            // Cloud Run instances rather than relying on a process-local UUID.
+            if (revokedTokenRepository.existsById(tokenProvider.getTokenId(token))) {
                 chain.doFilter(req, res);
                 return;
             }
 
             var claims = tokenProvider.parseToken(token);
-            String role = claims.get("role", String.class);
             UUID tenantId = UUID.fromString(claims.get("tenantId", String.class));
             Long userId = Long.valueOf(claims.getSubject());
 
             Set<String> permissions = permissionService.permissionNamesFor(tenantId, userId);
             List<GrantedAuthority> authorities = new ArrayList<>();
-            authorities.add(new SimpleGrantedAuthority("ROLE_" + role));
+            authorities.add(new SimpleGrantedAuthority(permissionService.roleAuthorityFor(tenantId, userId)));
             for (String perm : permissions) {
                 authorities.add(new SimpleGrantedAuthority(perm));
             }

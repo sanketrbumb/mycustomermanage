@@ -43,7 +43,18 @@ public class ReminderSchedulerService {
     @Scheduled(fixedRate = 30000)
     @org.springframework.transaction.annotation.Transactional
     public int checkAndSendReminders() {
-        List<ReminderTemplate> templates = templateRepo.findAll();
+        return checkAndSendTemplates(templateRepo.findAll());
+    }
+
+    /**
+     * Manual trigger scoped to a single tenant.
+     */
+    @org.springframework.transaction.annotation.Transactional
+    public int checkAndSendRemindersForTenant(UUID tenantId) {
+        return checkAndSendTemplates(templateRepo.findByTenantId(tenantId));
+    }
+
+    private int checkAndSendTemplates(List<ReminderTemplate> templates) {
         if (templates.isEmpty()) {
             return 0;
         }

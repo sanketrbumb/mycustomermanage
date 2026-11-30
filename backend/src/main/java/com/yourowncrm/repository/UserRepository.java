@@ -11,7 +11,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public interface UserRepository extends JpaRepository<User, Long> {
+public interface UserRepository extends TenantScopedRepository<User> {
 
     // Used by AuthController / JwtAuthenticationFilter
     Optional<User> findByTenantIdAndUsernameIgnoreCase(UUID tenantId, String username);

@@ -45,6 +45,7 @@ export const NAV_ITEMS = [
   { icon: "💆", label: "Appt Types",  route: "/admin/visit-types",    permissions: ["VISIT_TYPE_MANAGE"] },
   { icon: "🔖", label: "Appt Statuses", route: "/admin/visit-statuses", permissions: ["VISIT_TYPE_MANAGE"] },
   { icon: "⚙️", label: "Settings",    route: "/admin/settings",       permissions: ["SETTINGS_VIEW"] },
+  { icon: "📚", label: "Library",      route: "/admin/library",        permissions: ["LIBRARY_VIEW", "LIBRARY_MANAGE"] },
   { icon: "💰", label: "Subscription", route: "/settings/billing",     permissions: ["SUBSCRIPTION_MANAGE"] },
   { icon: "🔐", label: "Roles", route: "/admin/roles", permissions: ["SUBSCRIPTION_MANAGE"] },
 ];

@@ -32,8 +32,7 @@ public class ResourceServiceImpl implements ResourceService {
 
     @Override
     public Resource getById(UUID tenantId, Long id) {
-        return repo.findById(id)
-            .filter(r -> r.getTenantId().equals(tenantId))
+        return repo.findByIdAndTenantId(id, tenantId)
             .orElseThrow(() -> new ResourceNotFoundException("Resource", id));
     }
 
@@ -41,7 +40,7 @@ public class ResourceServiceImpl implements ResourceService {
     @Transactional
     public Resource create(UUID tenantId, Map<String, Object> req) {
         Long locId = Long.valueOf(req.get("locationId").toString());
-        var loc = locationRepo.findById(locId)
+        var loc = locationRepo.findByIdAndTenantId(locId, tenantId)
             .orElseThrow(() -> new ResourceNotFoundException("Location", locId));
         Resource r = new Resource();
         r.setTenantId(tenantId);
@@ -65,9 +64,11 @@ public class ResourceServiceImpl implements ResourceService {
         if (req.containsKey("colorHex")) r.setColorHex((String) req.get("colorHex"));
         if (req.containsKey("capacity")) r.setCapacity(Short.parseShort(req.get("capacity").toString()));
         if (req.containsKey("active"))   r.setActive((Boolean) req.get("active"));
-        if (req.containsKey("locationId")) {
-            locationRepo.findById(Long.valueOf(req.get("locationId").toString()))
-                        .ifPresent(r::setLocation);
+        if (req.containsKey("locationId") && req.get("locationId") != null) {
+            Long locId = Long.valueOf(req.get("locationId").toString());
+            var loc = locationRepo.findByIdAndTenantId(locId, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Location", locId));
+            r.setLocation(loc);
         }
         return repo.save(r);
     }

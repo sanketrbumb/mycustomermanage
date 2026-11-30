@@ -47,6 +47,8 @@ public enum Permission {
     RESOURCE_MANAGE,        // create/edit/delete resources
     LOCATION_MANAGE,        // create/edit/delete locations
     VISIT_TYPE_MANAGE,      // create/edit/delete visit types and statuses
+    LIBRARY_VIEW,           // view Admin Library master lists
+    LIBRARY_MANAGE,         // create/edit/delete Admin Library master lists
 
     // ── Reports ───────────────────────────────────────────────────────────────
     REPORT_VIEW,            // access the reports section

@@ -14,8 +14,11 @@ public class InvoiceResponse {
     private LocalDate invoiceDate;
     private LocalDate dueDate;
     private BigDecimal grossAmount;
+    private Long discountCodeId;
+    private String discountCode;
     private String discountType;
     private BigDecimal discountValue;
+    private BigDecimal discountAmount;
     private BigDecimal netAmount;
     private BigDecimal paidAmount;
     private BigDecimal balanceDue;
@@ -42,10 +45,16 @@ public class InvoiceResponse {
     public void setDueDate(LocalDate v) { this.dueDate=v; }
     public BigDecimal getGrossAmount() { return grossAmount; }
     public void setGrossAmount(BigDecimal v) { this.grossAmount=v; }
+    public Long getDiscountCodeId() { return discountCodeId; }
+    public void setDiscountCodeId(Long v) { this.discountCodeId=v; }
+    public String getDiscountCode() { return discountCode; }
+    public void setDiscountCode(String v) { this.discountCode=v; }
     public String getDiscountType() { return discountType; }
     public void setDiscountType(String v) { this.discountType=v; }
     public BigDecimal getDiscountValue() { return discountValue; }
     public void setDiscountValue(BigDecimal v) { this.discountValue=v; }
+    public BigDecimal getDiscountAmount() { return discountAmount; }
+    public void setDiscountAmount(BigDecimal v) { this.discountAmount=v; }
     public BigDecimal getNetAmount() { return netAmount; }
     public void setNetAmount(BigDecimal v) { this.netAmount=v; }
     public BigDecimal getPaidAmount() { return paidAmount; }

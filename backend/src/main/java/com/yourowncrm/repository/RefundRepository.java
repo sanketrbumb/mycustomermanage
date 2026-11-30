@@ -2,6 +2,8 @@ package com.yourowncrm.repository;
 
 import com.yourowncrm.model.Refund;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -10,7 +12,12 @@ import java.util.List;
 import java.util.UUID;
 
 @Repository
-public interface RefundRepository extends JpaRepository<Refund, Long> {
+public interface RefundRepository extends TenantScopedRepository<Refund> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT r FROM Refund r WHERE r.id = :id AND r.tenantId = :tenantId")
+    java.util.Optional<Refund> findByIdAndTenantIdForUpdate(
+            @Param("id") Long id, @Param("tenantId") UUID tenantId);
 
     @Query("""
         SELECT r FROM Refund r
@@ -36,6 +43,6 @@ public interface RefundRepository extends JpaRepository<Refund, Long> {
             @Param("tenantId")  UUID tenantId,
             @Param("paymentId") Long paymentId);
 
-    @Query("SELECT COALESCE(MAX(CAST(SUBSTRING(r.refundNumber, 5) AS INTEGER)), 0) FROM Refund r WHERE r.tenantId = :tenantId")
-    int findMaxRefundSequence(@Param("tenantId") UUID tenantId);
+    @Query(value = "SELECT nextval('crm_refund_number_seq')", nativeQuery = true)
+    Long nextRefundNumber();
 }

@@ -27,9 +27,7 @@ public class PermissionService {
     }
 
     public Set<String> permissionNamesFor(UUID tenantId, Long userId) {
-        User user = userRepo.findById(userId)
-            .filter(u -> u.getTenantId().equals(tenantId) && u.isActive())
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "User not found or inactive"));
+        User user = loadAuthorizedUser(tenantId, userId);
 
         String roleName = user.getRoleName() != null ? user.getRoleName() : user.getRole().name();
 
@@ -43,6 +41,17 @@ public class PermissionService {
                     return Set.of();
                 }
             });
+    }
+
+    /** Resolve the current database role, never trust a potentially stale JWT role claim. */
+    public String roleAuthorityFor(UUID tenantId, Long userId) {
+        return "ROLE_" + loadAuthorizedUser(tenantId, userId).getRole().name();
+    }
+
+    private User loadAuthorizedUser(UUID tenantId, Long userId) {
+        return userRepo.findByIdAndTenantId(userId, tenantId)
+            .filter(user -> user.isActive() && !user.isLocked())
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "User not found, inactive, or locked"));
     }
 
     public Set<Permission> permissionsFor(UUID tenantId, Long userId) {
@@ -77,7 +86,8 @@ public class PermissionService {
     }
 
     public boolean canBook(UUID tenantId, Long userId) {
-        User user = userRepo.findById(userId).filter(u -> u.getTenantId().equals(tenantId) && u.isActive()).orElse(null);
+        User user = userRepo.findByIdAndTenantId(userId, tenantId)
+            .filter(candidate -> candidate.isActive() && !candidate.isLocked()).orElse(null);
         if (user == null || !user.isCanBookAppts()) return false;
         return permissionNamesFor(tenantId, userId).contains(Permission.APPOINTMENT_CREATE.name());
     }

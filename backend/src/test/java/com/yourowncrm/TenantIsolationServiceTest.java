@@ -1,0 +1,653 @@
+package com.yourowncrm;
+
+import com.yourowncrm.dto.request.AppointmentRequest;
+import com.yourowncrm.dto.request.InvoiceRequest;
+import com.yourowncrm.dto.request.PaymentRequest;
+import com.yourowncrm.exception.BusinessException;
+import com.yourowncrm.exception.ResourceNotFoundException;
+import com.yourowncrm.model.*;
+import com.yourowncrm.model.enums.EntityType;
+import com.yourowncrm.model.enums.InvoiceStatus;
+import com.yourowncrm.model.enums.PaymentMethod;
+import com.yourowncrm.model.enums.UserRole;
+import com.yourowncrm.repository.*;
+import com.yourowncrm.service.impl.*;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+import java.math.BigDecimal;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.*;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class TenantIsolationServiceTest {
+
+    private static final UUID TENANT_A = UUID.fromString("11111111-1111-1111-1111-111111111111");
+    private static final UUID TENANT_B = UUID.fromString("22222222-2222-2222-2222-222222222222");
+
+    @Mock private AppointmentRepository      appointmentRepo;
+    @Mock private ResourceRepository         resourceRepo;
+    @Mock private UserRepository             userRepo;
+    @Mock private VisitStatusRepository      statusRepo;
+    @Mock private VisitTypeRepository        visitTypeRepo;
+    @Mock private LocationRepository         locationRepo;
+    @Mock private CustomerRepository         customerRepo;
+    @Mock private ResourceScheduleRepository scheduleRepo;
+    @Mock private ApptChargeRepository       apptChargeRepo;
+    @Mock private AuditLogService            auditLogService;
+
+    @InjectMocks private AppointmentServiceImpl appointmentService;
+
+    @Mock private InvoiceRepository    invoiceRepo;
+    @Mock private PaymentRepository    paymentRepo;
+    @Mock private ChargeCodeRepository   chargeCodeRepo;
+    @Mock private RefundRepository       refundRepo;
+    @Mock private DiscountCodeRepository discountCodeRepo;
+
+    @InjectMocks private BillingServiceImpl billingService;
+
+    @InjectMocks private ResourceServiceImpl  resourceService;
+    @InjectMocks private VisitTypeServiceImpl visitTypeService;
+    @InjectMocks private LocationServiceImpl  locationService;
+
+    @Mock private TenantRepository tenantRepo;
+    @Mock private PasswordEncoder  passwordEncoder;
+    @InjectMocks private UserServiceImpl userService;
+
+    @Mock private ReminderTemplateRepository reminderTemplateRepo;
+    @Mock private EmailService               emailService;
+    @InjectMocks private ReminderSchedulerService reminderSchedulerService;
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    // ── Appointments ─────────────────────────────────────────────────────────
+
+    @Test
+    void appointmentCreate_rejectsCrossTenantCustomer() {
+        AppointmentRequest req = validApptRequest();
+        when(customerRepo.findByIdAndTenantId(req.getCustomerId(), TENANT_A)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class,
+                () -> appointmentService.create(TENANT_A, 1L, req));
+        verify(appointmentRepo, never()).save(any());
+    }
+
+    @Test
+    void appointmentCreate_rejectsCrossTenantResource() {
+        AppointmentRequest req = validApptRequest();
+        req.setResourceId(99L);
+        when(customerRepo.findByIdAndTenantId(req.getCustomerId(), TENANT_A)).thenReturn(Optional.of(customer(TENANT_A, 10L)));
+        when(resourceRepo.findByIdAndTenantId(99L, TENANT_A)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class,
+                () -> appointmentService.create(TENANT_A, 1L, req));
+        verify(appointmentRepo, never()).save(any());
+    }
+
+    @Test
+    void appointmentCreate_rejectsCrossTenantStaffLocationVisitTypeAndStatus() {
+        AppointmentRequest req = validApptRequest();
+        req.setResourceId(20L);
+        req.setStaffResourceId(30L);
+        req.setStaffId(40L);
+        req.setLocationId(50L);
+        req.setVisitTypeId(60L);
+
+        when(customerRepo.findByIdAndTenantId(10L, TENANT_A)).thenReturn(Optional.of(customer(TENANT_A, 10L)));
+        when(resourceRepo.findByIdAndTenantId(20L, TENANT_A)).thenReturn(Optional.of(resource(TENANT_A, 20L)));
+        when(userRepo.findByIdAndTenantId(30L, TENANT_A)).thenReturn(Optional.of(user(TENANT_A, 30L, UserRole.STAFF)));
+        when(userRepo.findByIdAndTenantId(40L, TENANT_A)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class,
+                () -> appointmentService.create(TENANT_A, 1L, req));
+
+        when(userRepo.findByIdAndTenantId(40L, TENANT_A)).thenReturn(Optional.of(user(TENANT_A, 40L, UserRole.STAFF)));
+        when(locationRepo.findByIdAndTenantId(50L, TENANT_A)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class,
+                () -> appointmentService.create(TENANT_A, 1L, req));
+
+        when(locationRepo.findByIdAndTenantId(50L, TENANT_A)).thenReturn(Optional.of(location(TENANT_A, 50L)));
+        when(visitTypeRepo.findByIdAndTenantId(60L, TENANT_A)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class,
+                () -> appointmentService.create(TENANT_A, 1L, req));
+
+        when(visitTypeRepo.findByIdAndTenantId(60L, TENANT_A)).thenReturn(Optional.of(visitType(TENANT_A, 60L)));
+        when(statusRepo.findByIdAndTenantId(70L, TENANT_A)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class,
+                () -> appointmentService.create(TENANT_A, 1L, req));
+
+        verify(appointmentRepo, never()).save(any());
+    }
+
+    @Test
+    void appointmentCreate_usesTenantScopedScheduleConflictAndChargeDeletionQueries() {
+        AppointmentRequest req = validApptRequest();
+        req.setResourceId(20L);
+        req.setVisitTypeId(60L);
+
+        when(scheduleRepo.findEffectiveSchedules(eq(TENANT_A), eq(EntityType.RESOURCE), eq(20L),
+                any(DayOfWeek.class), eq(req.getApptDate()))).thenReturn(List.of());
+        when(appointmentRepo.findConflictingByResource(eq(TENANT_A), eq(20L), eq(req.getApptDate()),
+                eq(req.getStartTime()), eq(req.getEndTime()), eq(-1L))).thenReturn(List.of());
+        when(appointmentRepo.findActiveByCustomerAndDate(eq(TENANT_A), eq(10L), eq(req.getApptDate()), eq(-1L)))
+                .thenReturn(List.of());
+
+        when(customerRepo.findByIdAndTenantId(10L, TENANT_A)).thenReturn(Optional.of(customer(TENANT_A, 10L)));
+        when(resourceRepo.findByIdAndTenantId(20L, TENANT_A)).thenReturn(Optional.of(resource(TENANT_A, 20L)));
+        VisitType vt = visitType(TENANT_A, 60L);
+        when(visitTypeRepo.findByIdAndTenantId(60L, TENANT_A)).thenReturn(Optional.of(vt));
+        VisitStatus vs = visitStatus(TENANT_A, 70L);
+        when(statusRepo.findByIdAndTenantId(70L, TENANT_A)).thenReturn(Optional.of(vs));
+        when(userRepo.findByIdAndTenantId(1L, TENANT_A)).thenReturn(Optional.of(user(TENANT_A, 1L, UserRole.MANAGER)));
+        when(appointmentRepo.save(any(Appointment.class))).thenAnswer(inv -> {
+            Appointment saved = inv.getArgument(0);
+            saved.setId(500L);
+            return saved;
+        });
+
+        appointmentService.create(TENANT_A, 1L, req);
+
+        verify(scheduleRepo).findEffectiveSchedules(eq(TENANT_A), eq(EntityType.RESOURCE), eq(20L),
+                any(DayOfWeek.class), eq(req.getApptDate()));
+        verify(appointmentRepo).findConflictingByResource(eq(TENANT_A), eq(20L), eq(req.getApptDate()),
+                eq(req.getStartTime()), eq(req.getEndTime()), eq(-1L));
+        verify(apptChargeRepo).deleteByAppointmentIdAndTenantIdAndSource(500L, TENANT_A, "VISIT_TYPE");
+        verify(auditLogService).record(eq(TENANT_A), eq("CREATED"), eq("APPOINTMENT"), eq(500L), eq(1L), isNull(), anyMap());
+    }
+
+    @Test
+    void appointmentCreate_rejectsInactiveCustomer() {
+        AppointmentRequest req = validApptRequest();
+        Customer inactive = customer(TENANT_A, 10L);
+        inactive.setActive(false);
+        when(customerRepo.findByIdAndTenantId(10L, TENANT_A)).thenReturn(Optional.of(inactive));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> appointmentService.create(TENANT_A, 1L, req));
+        assertTrue(ex.getMessage().contains("inactive"));
+        verify(appointmentRepo, never()).save(any());
+    }
+
+    @Test
+    void appointmentUpdateAndCancel_recordAuditLogs() {
+        Customer cust = customer(TENANT_A, 10L);
+        VisitStatus booked = visitStatus(TENANT_A, 70L);
+        VisitStatus checkedIn = visitStatus(TENANT_A, 71L);
+        checkedIn.setName("Checked In");
+        VisitStatus cancelled = visitStatus(TENANT_A, 72L);
+        cancelled.setName("Cancelled");
+        cancelled.setTerminal(true);
+        cancelled.setChargeable(false);
+
+        Appointment existing = new Appointment();
+        existing.setId(500L);
+        existing.setTenantId(TENANT_A);
+        existing.setCustomer(cust);
+        existing.setVisitStatus(booked);
+        existing.setApptDate(LocalDate.of(2026, 12, 1));
+        existing.setStartTime(LocalTime.of(9, 0));
+        existing.setEndTime(LocalTime.of(9, 30));
+
+        AppointmentRequest req = validApptRequest();
+        req.setVisitStatusId(71L);
+        req.setNotes("Rescheduled");
+
+        when(appointmentRepo.findByIdAndTenantId(500L, TENANT_A)).thenReturn(Optional.of(existing));
+        when(appointmentRepo.findActiveByCustomerAndDate(eq(TENANT_A), eq(10L), eq(req.getApptDate()), eq(-1L)))
+                .thenReturn(List.of());
+        when(customerRepo.findByIdAndTenantId(10L, TENANT_A)).thenReturn(Optional.of(cust));
+        when(statusRepo.findByIdAndTenantId(71L, TENANT_A)).thenReturn(Optional.of(checkedIn));
+        when(appointmentRepo.save(any(Appointment.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        appointmentService.update(TENANT_A, 500L, 2L, req);
+        verify(auditLogService).record(eq(TENANT_A), eq("UPDATED"), eq("APPOINTMENT"), eq(500L), eq(2L), anyMap(), anyMap());
+
+        when(statusRepo.findByTenantIdAndNameIgnoreCase(TENANT_A, "Cancelled")).thenReturn(Optional.of(cancelled));
+        appointmentService.cancel(TENANT_A, 500L, 3L);
+        assertEquals(3L, existing.getDeletedBy());
+        assertNotNull(existing.getDeletedAt());
+        verify(auditLogService).record(eq(TENANT_A), eq("DELETED"), eq("APPOINTMENT"), eq(500L), eq(3L), anyMap(), anyMap());
+    }
+
+    @Test
+    void appointmentUpdate_ignoresEquivalentChargeAmountScaleDifference() {
+        Customer cust = customer(TENANT_A, 10L);
+        VisitStatus booked = visitStatus(TENANT_A, 70L);
+
+        AppointmentRequest req = validApptRequest();
+        req.setChargeAmount(new BigDecimal("100"));
+
+        Appointment existing = new Appointment();
+        existing.setId(501L);
+        existing.setTenantId(TENANT_A);
+        existing.setCustomer(cust);
+        existing.setVisitStatus(booked);
+        existing.setApptDate(req.getApptDate());
+        existing.setStartTime(req.getStartTime());
+        existing.setEndTime(req.getEndTime());
+        existing.setChargeAmount(new BigDecimal("100.00"));
+
+        when(appointmentRepo.findByIdAndTenantId(501L, TENANT_A)).thenReturn(Optional.of(existing));
+        when(appointmentRepo.findActiveByCustomerAndDate(eq(TENANT_A), eq(10L), eq(req.getApptDate()), eq(-1L)))
+                .thenReturn(List.of());
+        when(customerRepo.findByIdAndTenantId(10L, TENANT_A)).thenReturn(Optional.of(cust));
+        when(statusRepo.findByIdAndTenantId(70L, TENANT_A)).thenReturn(Optional.of(booked));
+        when(appointmentRepo.save(any(Appointment.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        appointmentService.update(TENANT_A, 501L, 2L, req);
+
+        assertEquals(new BigDecimal("100.00"), existing.getChargeAmount());
+        verify(auditLogService, never()).record(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void appointmentUpdate_rejectsChangingCustomerOnSavedAppointment() {
+        Customer cust = customer(TENANT_A, 10L);
+        VisitStatus booked = visitStatus(TENANT_A, 70L);
+
+        Appointment existing = new Appointment();
+        existing.setId(502L);
+        existing.setTenantId(TENANT_A);
+        existing.setCustomer(cust);
+        existing.setVisitStatus(booked);
+        existing.setApptDate(LocalDate.of(2026, 12, 1));
+        existing.setStartTime(LocalTime.of(9, 0));
+        existing.setEndTime(LocalTime.of(9, 30));
+
+        AppointmentRequest req = validApptRequest();
+        req.setCustomerId(99L);
+
+        when(appointmentRepo.findByIdAndTenantId(502L, TENANT_A)).thenReturn(Optional.of(existing));
+        when(appointmentRepo.findActiveByCustomerAndDate(eq(TENANT_A), eq(99L), eq(req.getApptDate()), eq(-1L)))
+                .thenReturn(List.of());
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> appointmentService.update(TENANT_A, 502L, 2L, req));
+        assertTrue(ex.getMessage().contains("cannot be changed"));
+        verify(appointmentRepo, never()).save(any());
+    }
+
+    // ── Billing ──────────────────────────────────────────────────────────────
+
+    @Test
+    void createInvoice_rejectsCrossTenantCustomerLocationAppointmentAndChargeCode() {
+        InvoiceRequest req = validInvoiceRequest();
+        Customer cust10 = customer(TENANT_A, 10L);
+
+        // Cross-tenant customer
+        when(customerRepo.findByIdAndTenantId(10L, TENANT_A)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () -> billingService.createInvoice(TENANT_A, req, 1L));
+
+        // Cross-tenant appointment
+        when(customerRepo.findByIdAndTenantId(10L, TENANT_A)).thenReturn(Optional.of(cust10));
+        when(invoiceRepo.nextInvoiceNumber()).thenReturn(1L);
+        when(userRepo.findByIdAndTenantId(1L, TENANT_A)).thenReturn(Optional.empty());
+        req.setAppointmentId(77L);
+        when(appointmentRepo.findByIdAndTenantIdForUpdate(77L, TENANT_A)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () -> billingService.createInvoice(TENANT_A, req, 1L));
+
+        // Cross-tenant location
+        Appointment appt = new Appointment();
+        appt.setId(77L);
+        appt.setTenantId(TENANT_A);
+        appt.setCustomer(cust10);
+        when(appointmentRepo.findByIdAndTenantIdForUpdate(77L, TENANT_A)).thenReturn(Optional.of(appt));
+        req.setLocationId(50L);
+        when(locationRepo.findByIdAndTenantId(50L, TENANT_A)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () -> billingService.createInvoice(TENANT_A, req, 1L));
+
+        // Cross-tenant charge code on line item
+        when(locationRepo.findByIdAndTenantId(50L, TENANT_A)).thenReturn(Optional.of(location(TENANT_A, 50L)));
+        req.getLineItems().get(0).setChargeCodeId(88L);
+        when(chargeCodeRepo.findByIdAndTenantId(88L, TENANT_A)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () -> billingService.createInvoice(TENANT_A, req, 1L));
+
+        verify(invoiceRepo, never()).save(any());
+    }
+
+    @Test
+    void postPayment_rejectsCrossTenantInvoiceCustomerAppointmentAndOverAllocation() {
+        Customer cust10 = customer(TENANT_A, 10L);
+        PaymentRequest req = new PaymentRequest();
+        req.setCustomerId(10L);
+        req.setMethod(PaymentMethod.CARD);
+        req.setAmount(new BigDecimal("100.00"));
+        req.setInvoiceIds(List.of(900L));
+
+        // Cross-tenant customer
+        when(customerRepo.findByIdAndTenantId(10L, TENANT_A)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () -> billingService.postPayment(TENANT_A, req, 1L));
+
+        // Cross-tenant appointment
+        when(customerRepo.findByIdAndTenantId(10L, TENANT_A)).thenReturn(Optional.of(cust10));
+        req.setAppointmentId(888L);
+        when(appointmentRepo.findByIdAndTenantIdForUpdate(888L, TENANT_A)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () -> billingService.postPayment(TENANT_A, req, 1L));
+
+        // Cross-tenant invoice
+        req.setAppointmentId(null);
+        when(invoiceRepo.findByIdAndTenantIdForUpdate(900L, TENANT_A)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () -> billingService.postPayment(TENANT_A, req, 1L));
+
+        // Over-allocation check
+        Invoice inv = invoice(TENANT_A, 900L, new BigDecimal("100.00"), BigDecimal.ZERO);
+        inv.setCustomer(cust10);
+        req.setAllocation(Map.of(900L, new BigDecimal("150.00")));
+        when(invoiceRepo.findByIdAndTenantIdForUpdate(900L, TENANT_A)).thenReturn(Optional.of(inv));
+        when(paymentRepo.nextPaymentNumber()).thenReturn(1L);
+        when(userRepo.findByIdAndTenantId(1L, TENANT_A)).thenReturn(Optional.empty());
+        assertThrows(BusinessException.class, () -> billingService.postPayment(TENANT_A, req, 1L));
+
+        verify(paymentRepo, never()).save(any());
+    }
+
+    @Test
+    void getPayments_withoutDateBoundsReturnsAllTenantPaymentsAndSupportsOpenEndedToDate() {
+        when(paymentRepo.findByTenantIdOrderByPaymentDateDesc(TENANT_A)).thenReturn(List.of());
+        billingService.getPayments(TENANT_A, null, null, null);
+        verify(paymentRepo).findByTenantIdOrderByPaymentDateDesc(TENANT_A);
+
+        LocalDate to = LocalDate.of(2026, 11, 29);
+        when(paymentRepo.findByDateRange(TENANT_A, LocalDate.of(1900, 1, 1), to)).thenReturn(List.of());
+        billingService.getPayments(TENANT_A, null, null, to);
+        verify(paymentRepo).findByDateRange(TENANT_A, LocalDate.of(1900, 1, 1), to);
+    }
+
+    @Test
+    void invoiceAndPaymentMutations_recordAuditLogsIncludingVoid() {
+        Customer cust = customer(TENANT_A, 10L);
+        InvoiceRequest req = validInvoiceRequest();
+
+        when(customerRepo.findByIdAndTenantId(10L, TENANT_A)).thenReturn(Optional.of(cust));
+        when(invoiceRepo.nextInvoiceNumber()).thenReturn(12L);
+        when(userRepo.findByIdAndTenantId(1L, TENANT_A)).thenReturn(Optional.of(user(TENANT_A, 1L, UserRole.MANAGER)));
+        when(invoiceRepo.save(any(Invoice.class))).thenAnswer(inv -> {
+            Invoice saved = inv.getArgument(0);
+            if (saved.getId() == null) saved.setId(300L);
+            return saved;
+        });
+
+        billingService.createInvoice(TENANT_A, req, 1L);
+        verify(auditLogService).record(eq(TENANT_A), eq("CREATED"), eq("INVOICE"), eq(300L), eq(1L), isNull(), anyMap());
+
+        Invoice existingInv = invoice(TENANT_A, 300L, new BigDecimal("100.00"), BigDecimal.ZERO);
+        existingInv.setCustomer(cust);
+        existingInv.setInvoiceNumber("INV-00012");
+        existingInv.setStatus(InvoiceStatus.ISSUED);
+        when(invoiceRepo.findByIdAndTenantIdForUpdate(300L, TENANT_A)).thenReturn(Optional.of(existingInv));
+
+        InvoiceRequest editReq = validInvoiceRequest();
+        editReq.setNotes("Updated note");
+        billingService.updateInvoice(TENANT_A, 300L, editReq, 2L);
+        verify(auditLogService).record(eq(TENANT_A), eq("UPDATED"), eq("INVOICE"), eq(300L), eq(2L), anyMap(), anyMap());
+
+        billingService.voidInvoice(TENANT_A, 300L, 3L);
+        assertEquals(InvoiceStatus.VOID, existingInv.getStatus());
+        verify(auditLogService).record(eq(TENANT_A), eq("DELETED"), eq("INVOICE"), eq(300L), eq(3L), anyMap(), anyMap());
+
+        PaymentRequest payReq = new PaymentRequest();
+        payReq.setCustomerId(10L);
+        payReq.setMethod(PaymentMethod.CASH);
+        payReq.setAmount(new BigDecimal("50.00"));
+        when(paymentRepo.nextPaymentNumber()).thenReturn(7L);
+        when(paymentRepo.save(any(Payment.class))).thenAnswer(inv -> {
+            Payment saved = inv.getArgument(0);
+            if (saved.getId() == null) saved.setId(400L);
+            return saved;
+        });
+
+        billingService.postPayment(TENANT_A, payReq, 4L);
+        verify(auditLogService).record(eq(TENANT_A), eq("CREATED"), eq("PAYMENT"), eq(400L), eq(4L), isNull(), anyMap());
+    }
+
+    @Test
+    void invoiceDiscountCode_clampsFlatDiscountNeverNegativeAndPaymentPropagatesDiscountToInvoice() {
+        Customer cust = customer(TENANT_A, 10L);
+
+        DiscountCode bigFlat = new DiscountCode();
+        bigFlat.setId(88L);
+        bigFlat.setTenantId(TENANT_A);
+        bigFlat.setCode("SAVE150");
+        bigFlat.setDescription("$150 off");
+        bigFlat.setDiscountType("FLAT");
+        bigFlat.setDiscountValue(new BigDecimal("150.00"));
+        bigFlat.setActive(true);
+
+        InvoiceRequest req = validInvoiceRequest(); // gross = 100.00
+        req.setDiscountCodeId(88L);
+
+        when(customerRepo.findByIdAndTenantId(10L, TENANT_A)).thenReturn(Optional.of(cust));
+        when(discountCodeRepo.findByIdAndTenantId(88L, TENANT_A)).thenReturn(Optional.of(bigFlat));
+        when(invoiceRepo.nextInvoiceNumber()).thenReturn(21L);
+        when(userRepo.findByIdAndTenantId(1L, TENANT_A)).thenReturn(Optional.empty());
+        when(invoiceRepo.save(any(Invoice.class))).thenAnswer(inv -> {
+            Invoice saved = inv.getArgument(0);
+            if (saved.getId() == null) saved.setId(301L);
+            return saved;
+        });
+
+        var invResp = billingService.createInvoice(TENANT_A, req, 1L);
+        assertEquals(new BigDecimal("100.00"), invResp.getGrossAmount());
+        assertEquals(new BigDecimal("0.00"), invResp.getNetAmount());
+        assertEquals(new BigDecimal("100.00"), invResp.getDiscountAmount());
+        assertEquals("SAVE150", invResp.getDiscountCode());
+
+        // Now test payment discount propagation (custom adjusted flat $20 discount + $50 payment -> $30 balance)
+        Invoice inv = new Invoice();
+        inv.setId(302L);
+        inv.setTenantId(TENANT_A);
+        inv.setInvoiceNumber("INV-0022");
+        inv.setCustomer(cust);
+        inv.setStatus(InvoiceStatus.ISSUED);
+        InvoiceLineItem li = new InvoiceLineItem();
+        li.setDescription("Facial");
+        li.setQuantity(BigDecimal.ONE);
+        li.setUnitPrice(new BigDecimal("100.00"));
+        inv.setLineItems(new ArrayList<>(List.of(li)));
+        inv.setGrossAmount(new BigDecimal("100.00"));
+        inv.setNetAmount(new BigDecimal("100.00"));
+        inv.setPaidAmount(BigDecimal.ZERO);
+
+        DiscountCode dcPct = new DiscountCode();
+        dcPct.setId(89L);
+        dcPct.setTenantId(TENANT_A);
+        dcPct.setCode("VIP25");
+        dcPct.setDescription("VIP Discount");
+        dcPct.setDiscountType("PCT");
+        dcPct.setDiscountValue(new BigDecimal("25.00"));
+
+        PaymentRequest payReq = new PaymentRequest();
+        payReq.setCustomerId(10L);
+        payReq.setInvoiceIds(List.of(302L));
+        payReq.setMethod(PaymentMethod.CARD);
+        payReq.setAmount(new BigDecimal("50.00"));
+        payReq.setDiscountCodeId(89L);
+        payReq.setDiscountType("PCT");
+        payReq.setDiscountValue(new BigDecimal("20.00")); // user adjusted from 25% to 20%
+
+        when(discountCodeRepo.findByIdAndTenantId(89L, TENANT_A)).thenReturn(Optional.of(dcPct));
+        when(invoiceRepo.findByIdAndTenantIdForUpdate(302L, TENANT_A)).thenReturn(Optional.of(inv));
+        when(paymentRepo.nextPaymentNumber()).thenReturn(9L);
+        when(paymentRepo.save(any(Payment.class))).thenAnswer(invArg -> invArg.getArgument(0));
+
+        billingService.postPayment(TENANT_A, payReq, 2L);
+
+        assertEquals("VIP25", inv.getDiscountCode());
+        assertEquals("PCT", inv.getDiscountType());
+        assertEquals(new BigDecimal("20.00"), inv.getDiscountValue());
+        assertEquals(new BigDecimal("80.00"), inv.getNetAmount());
+        assertEquals(new BigDecimal("50.00"), inv.getPaidAmount());
+        assertEquals(InvoiceStatus.PARTIAL, inv.getStatus());
+    }
+
+    // ── Resources, VisitTypes, Locations, Users, Reminders ───────────────────
+
+    @Test
+    void resourceAndVisitTypeAndLocation_rejectCrossTenantReferences() {
+        when(locationRepo.findByIdAndTenantId(99L, TENANT_A)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () ->
+                resourceService.create(TENANT_A, Map.of("locationId", 99L, "name", "Room 1")));
+
+        when(chargeCodeRepo.findByIdAndTenantId(99L, TENANT_A)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () ->
+                visitTypeService.create(TENANT_A, Map.of("name", "Facial", "chargeCodeId", 99L)));
+
+        when(locationRepo.findByIdAndTenantId(99L, TENANT_A)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () ->
+                locationService.getById(TENANT_A, 99L));
+    }
+
+    @Test
+    void userService_rejectsCrossTenantLocationAndSuperAdminEscalationByManager() {
+        Tenant tenant = new Tenant();
+        tenant.setId(TENANT_A);
+        tenant.setMinPasswordLength(6);
+        when(tenantRepo.findById(TENANT_A)).thenReturn(Optional.of(tenant));
+
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("mgr", null,
+                        List.of(new SimpleGrantedAuthority("ROLE_MANAGER"),
+                                new SimpleGrantedAuthority("USER_CREATE"))));
+
+        Map<String, Object> escalateReq = new HashMap<>();
+        escalateReq.put("username", "evil");
+        escalateReq.put("password", "secret123");
+        escalateReq.put("firstName", "Evil");
+        escalateReq.put("lastName", "User");
+        escalateReq.put("role", "SUPER_ADMIN");
+
+        assertThrows(AccessDeniedException.class, () -> userService.create(TENANT_A, escalateReq));
+
+        Map<String, Object> crossLocReq = new HashMap<>();
+        crossLocReq.put("username", "staff2");
+        crossLocReq.put("password", "secret123");
+        crossLocReq.put("firstName", "Staff");
+        crossLocReq.put("lastName", "Two");
+        crossLocReq.put("role", "STAFF");
+        crossLocReq.put("locationId", 555L);
+        when(locationRepo.findByIdAndTenantId(555L, TENANT_A)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class, () -> userService.create(TENANT_A, crossLocReq));
+        verify(userRepo, never()).save(any());
+    }
+
+    @Test
+    void reminderScheduler_manualTriggerOnlyQueriesCallingTenant() {
+        when(reminderTemplateRepo.findByTenantId(TENANT_A)).thenReturn(List.of());
+        int sent = reminderSchedulerService.checkAndSendRemindersForTenant(TENANT_A);
+        assertEquals(0, sent);
+        verify(reminderTemplateRepo).findByTenantId(TENANT_A);
+        verify(reminderTemplateRepo, never()).findAll();
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private AppointmentRequest validApptRequest() {
+        AppointmentRequest req = new AppointmentRequest();
+        req.setCustomerId(10L);
+        req.setVisitStatusId(70L);
+        req.setApptDate(LocalDate.of(2026, 12, 1));
+        req.setStartTime(LocalTime.of(10, 0));
+        req.setEndTime(LocalTime.of(11, 0));
+        req.setAllowOutsideHours(false);
+        req.setAllowDoubleBook(false);
+        return req;
+    }
+
+    private InvoiceRequest validInvoiceRequest() {
+        InvoiceRequest.LineItemRequest li = new InvoiceRequest.LineItemRequest();
+        li.setDescription("Massage");
+        li.setQuantity(BigDecimal.ONE);
+        li.setUnitPrice(new BigDecimal("100.00"));
+        InvoiceRequest req = new InvoiceRequest();
+        req.setCustomerId(10L);
+        req.setLineItems(List.of(li));
+        return req;
+    }
+
+    private Customer customer(UUID tenantId, Long id) {
+        Customer c = new Customer();
+        c.setId(id);
+        c.setTenantId(tenantId);
+        c.setFirstName("Jane");
+        c.setLastName("Doe");
+        c.setActive(true);
+        return c;
+    }
+
+    private Resource resource(UUID tenantId, Long id) {
+        Resource r = new Resource();
+        r.setId(id);
+        r.setTenantId(tenantId);
+        r.setName("Room A");
+        r.setActive(true);
+        return r;
+    }
+
+    private User user(UUID tenantId, Long id, UserRole role) {
+        User u = new User();
+        u.setId(id);
+        u.setTenantId(tenantId);
+        u.setFirstName("Staff");
+        u.setLastName("Member");
+        u.setRole(role);
+        u.setActive(true);
+        return u;
+    }
+
+    private Location location(UUID tenantId, Long id) {
+        Location l = new Location();
+        l.setId(id);
+        l.setTenantId(tenantId);
+        l.setName("Main");
+        return l;
+    }
+
+    private VisitType visitType(UUID tenantId, Long id) {
+        VisitType vt = new VisitType();
+        vt.setId(id);
+        vt.setTenantId(tenantId);
+        vt.setName("Facial");
+        vt.setDefaultPrice(new BigDecimal("100.00"));
+        return vt;
+    }
+
+    private VisitStatus visitStatus(UUID tenantId, Long id) {
+        VisitStatus vs = new VisitStatus();
+        vs.setId(id);
+        vs.setTenantId(tenantId);
+        vs.setName("Booked");
+        vs.setTerminal(false);
+        vs.setChargeable(true);
+        return vs;
+    }
+
+    private Invoice invoice(UUID tenantId, Long id, BigDecimal net, BigDecimal paid) {
+        Invoice inv = new Invoice();
+        inv.setId(id);
+        inv.setTenantId(tenantId);
+        inv.setInvoiceNumber("INV-0001");
+        inv.setNetAmount(net);
+        inv.setPaidAmount(paid);
+        inv.setStatus(InvoiceStatus.ISSUED);
+        return inv;
+    }
+}

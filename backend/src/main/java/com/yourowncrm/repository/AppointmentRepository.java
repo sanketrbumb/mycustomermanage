@@ -2,6 +2,7 @@ package com.yourowncrm.repository;
 
 import com.yourowncrm.model.Appointment;
 import org.springframework.data.jpa.repository.*;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
@@ -12,7 +13,12 @@ import org.springframework.data.domain.Sort;
 import java.util.UUID;
 
 @Repository
-public interface AppointmentRepository extends JpaRepository<Appointment, Long> {
+public interface AppointmentRepository extends TenantScopedRepository<Appointment> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT a FROM Appointment a WHERE a.id = :id AND a.tenantId = :tenantId")
+    java.util.Optional<Appointment> findByIdAndTenantIdForUpdate(
+            @Param("id") Long id, @Param("tenantId") UUID tenantId);
 
     @Query("""
         SELECT a FROM Appointment a
@@ -37,7 +43,8 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
     /** Double-booking check for a physical resource */
     @Query("""
         SELECT a FROM Appointment a
-        WHERE a.resource.id = :resourceId
+        WHERE a.tenantId    = :tenantId
+          AND a.resource.id = :resourceId
           AND a.apptDate    = :date
           AND a.id         != :excludeId
           AND a.visitStatus.terminal = FALSE
@@ -45,6 +52,7 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
           AND a.endTime    > :startTime
         """)
     List<Appointment> findConflictingByResource(
+            @Param("tenantId")   UUID tenantId,
             @Param("resourceId") Long resourceId,
             @Param("date")       LocalDate date,
             @Param("startTime")  LocalTime startTime,
@@ -54,7 +62,8 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
     /** Double-booking check for a staff-as-resource */
     @Query("""
         SELECT a FROM Appointment a
-        WHERE a.staffResource.id = :staffId
+        WHERE a.tenantId         = :tenantId
+          AND a.staffResource.id = :staffId
           AND a.apptDate         = :date
           AND a.id              != :excludeId
           AND a.visitStatus.terminal = FALSE
@@ -62,6 +71,7 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
           AND a.endTime    > :startTime
         """)
     List<Appointment> findConflictingByStaffResource(
+            @Param("tenantId")  UUID tenantId,
             @Param("staffId")   Long staffId,
             @Param("date")      LocalDate date,
             @Param("startTime") LocalTime startTime,

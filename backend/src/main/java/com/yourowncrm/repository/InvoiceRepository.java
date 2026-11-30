@@ -3,6 +3,7 @@ package com.yourowncrm.repository;
 import com.yourowncrm.model.Invoice;
 import com.yourowncrm.model.enums.InvoiceStatus;
 import org.springframework.data.jpa.repository.*;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
@@ -12,7 +13,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
+public interface InvoiceRepository extends TenantScopedRepository<Invoice> {
 
     Optional<Invoice> findByTenantIdAndInvoiceNumber(UUID tenantId, String invoiceNumber);
 
@@ -30,6 +31,10 @@ public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
             @Param("from")     LocalDate from,
             @Param("to")       LocalDate to);
 
-    @Query("SELECT COALESCE(MAX(CAST(SUBSTRING(i.invoiceNumber, 5) AS INTEGER)), 0) FROM Invoice i WHERE i.tenantId = :tenantId")
-    int findMaxInvoiceSequence(@Param("tenantId") UUID tenantId);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT i FROM Invoice i WHERE i.id = :id AND i.tenantId = :tenantId")
+    Optional<Invoice> findByIdAndTenantIdForUpdate(@Param("id") Long id, @Param("tenantId") UUID tenantId);
+
+    @Query(value = "SELECT nextval('crm_invoice_number_seq')", nativeQuery = true)
+    Long nextInvoiceNumber();
 }

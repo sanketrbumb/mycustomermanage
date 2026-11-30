@@ -44,6 +44,8 @@ const PERMISSION_LABELS: Record<string, string> = {
   RESOURCE_MANAGE:         "Manage resources & hours",
   LOCATION_MANAGE:         "Manage locations",
   VISIT_TYPE_MANAGE:       "Manage appt types & statuses",
+  LIBRARY_VIEW:            "View Admin Library master lists",
+  LIBRARY_MANAGE:          "Modify Admin Library master lists",
   SETTINGS_VIEW:           "View settings",
   SETTINGS_EDIT:           "Edit org settings",
   REPORT_VIEW:             "Access reports",

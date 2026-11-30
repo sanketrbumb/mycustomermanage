@@ -32,10 +32,15 @@ public class ChargeCode extends BaseEntity {
     public boolean isActive() { return active; }
     public void setActive(boolean v) { this.active=v; }
 
-    // ── Who created this record ──────────────────────────────────
+    // ── Who created / updated this record ────────────────────────
     @Column(name = "created_by", updatable = false)
     private Long createdBy;
+    @Column(name = "updated_by")
+    private Long updatedBy;
+
     public Long getCreatedBy()         { return createdBy; }
     public void setCreatedBy(Long v)   { this.createdBy = v; }
+    public Long getUpdatedBy()         { return updatedBy; }
+    public void setUpdatedBy(Long v)   { this.updatedBy = v; }
 
 }

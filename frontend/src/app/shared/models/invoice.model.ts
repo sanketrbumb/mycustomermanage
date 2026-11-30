@@ -8,8 +8,11 @@ export interface Invoice {
   invoiceDate: string;
   dueDate?: string;
   grossAmount: number;
+  discountCodeId?: number | null;
+  discountCode?: string | null;
   discountType: string;
   discountValue: number;
+  discountAmount?: number;
   netAmount: number;
   paidAmount: number;
   balanceDue: number;

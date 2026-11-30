@@ -4,10 +4,8 @@ import { FormsModule, ReactiveFormsModule, FormBuilder, Validators } from "@angu
 import { MatSnackBar, MatSnackBarModule } from "@angular/material/snack-bar";
 import { HttpClient } from "@angular/common/http";
 import { AdminService } from "../../../core/services/admin.service";
-import { VisitType } from "../../../shared/models/admin.model";
+import { VisitType, ChargeCode } from "../../../shared/models/admin.model";
 import { environment } from "../../../../environments/environment";
-
-interface ChargeCode { id: number; code: string; description: string; unitPrice: number; }
 
 @Component({
   selector: "app-visit-type-list",
@@ -115,7 +113,7 @@ interface ChargeCode { id: number; code: string; description: string; unitPrice:
                   </select>
                   @if (!chargeCodes().length) {
                     <div style="font-size:11px;color:var(--ink-light);margin-top:4px;">
-                      No charge codes configured yet. Add them in the Billing settings.
+                      No charge codes configured yet. Add them under Admin → Library → Charge Master.
                     </div>
                   }
                 </div>
@@ -186,8 +184,16 @@ export class VisitTypeListComponent implements OnInit {
 
   ngOnInit() {
     this.adminSvc.getVisitTypes().subscribe(v => this.visitTypes.set(v));
-    this.http.get<ChargeCode[]>(`${environment.apiUrl}/charge-codes`)
-             .subscribe({ next: cc => this.chargeCodes.set(cc), error: () => {} });
+    this.adminSvc.getChargeCodes(true)
+      .subscribe({ next: cc => this.chargeCodes.set(cc), error: () => {} });
+
+    this.form.get("chargeCodeId")?.valueChanges.subscribe(ccId => {
+      if (ccId == null) return;
+      const match = this.chargeCodes().find(c => c.id === ccId);
+      if (match && match.unitPrice != null) {
+        this.form.patchValue({ defaultPrice: match.unitPrice }, { emitEvent: false });
+      }
+    });
   }
 
   openModal(vt?: VisitType) {
@@ -200,12 +206,12 @@ export class VisitTypeListComponent implements OnInit {
         defaultPrice: vt.defaultPrice,
         chargeCodeId: (vt as any).chargeCode?.id ?? null,
         colorHex: vt.colorHex, active: vt.active,
-      });
+      }, { emitEvent: false });
     } else {
       this.form.reset({
         durationMin: 60, defaultPrice: 0,
         chargeCodeId: null, colorHex: "#3498db", active: true
-      });
+      }, { emitEvent: false });
     }
     this.showModal.set(true);
   }

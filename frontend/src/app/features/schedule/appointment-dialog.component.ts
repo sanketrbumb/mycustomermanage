@@ -8,9 +8,11 @@ import { debounceTime, distinctUntilChanged, switchMap, of, forkJoin } from "rxj
 import { catchError } from "rxjs/operators";
 import { AppointmentService } from "../../core/services/appointment.service";
 import { AdminService } from "../../core/services/admin.service";
-import { Resource, User, VisitType, VisitStatus, Customer, Location } from "../../shared/models/admin.model";
+import { Resource, User, VisitType, VisitStatus, Customer, Location, ChargeCode, DiscountCode } from "../../shared/models/admin.model";
 import { Appointment } from "../../shared/models/appointment.model";
+import { localDateStr } from "../../shared/utils/date.utils";
 import { environment } from "../../../environments/environment";
+import { ChargeCodePickerDialogComponent } from "../../shared/components/charge-code-picker-dialog.component";
 
 // ═══════════════════════════════════════════════════════════════
 // MAIN APPOINTMENT DIALOG
@@ -70,9 +72,13 @@ import { environment } from "../../../environments/environment";
                 <input class="form-control" [formControl]="customerSearch"
                        placeholder="Type name, phone, email, or DOB (YYYY-MM-DD)…"
                        autocomplete="off"
+                       [readonly]="!!data.appointment"
+                       [style.background]="data.appointment ? 'var(--stone)' : ''"
+                       [style.cursor]="data.appointment ? 'not-allowed' : ''"
+                       [title]="data.appointment ? 'Patient cannot be changed once appointment is saved' : ''"
                        (focus)="onCustFocus()"
                        (blur)="onCustomerBlur()"/>
-                @if (showCustomerDrop() && customerResults().length) {
+                @if (!data.appointment && showCustomerDrop() && customerResults().length) {
                   <div class="ac-dropdown">
                     @for (c of customerResults(); track c.id) {
                       <div class="ac-item" (mousedown)="selectCustomer(c)">
@@ -333,12 +339,16 @@ export class AppointmentDialogComponent implements OnInit {
   }
 
   private setupSearches() {
-    // Customer search with 250ms debounce — instant lookup on 1+ chars or empty focus
+    // Customer search with 250ms debounce — instant lookup on 1+ chars or empty focus (active patients only)
     this.customerSearch.valueChanges.pipe(
       debounceTime(250),
       distinctUntilChanged(),
-      switchMap(q => this.http.get<Customer[]>(`${environment.apiUrl}/customers?q=${encodeURIComponent(q || '')}`))
-    ).subscribe(r => { this.customerResults.set(r); if (r.length) this.showCustomerDrop.set(true); });
+      switchMap(q => this.http.get<Customer[]>(`${environment.apiUrl}/customers?activeOnly=true&q=${encodeURIComponent(q || '')}`))
+    ).subscribe(r => {
+      const active = r.filter(c => c.active);
+      this.customerResults.set(active);
+      if (active.length) this.showCustomerDrop.set(true);
+    });
 
     // Location filter — instant from loaded list
     this.locationSearch.valueChanges.subscribe(q => {
@@ -371,7 +381,7 @@ export class AppointmentDialogComponent implements OnInit {
   }
 
   private patchDefaults(statuses: VisitStatus[], locations: Location[]) {
-    const date  = this.data.defaultDate ?? new Date().toISOString().slice(0,10);
+    const date  = this.data.defaultDate ?? localDateStr();
     const time  = this.data.defaultTime ?? "09:00";
     const end   = this.addMinutes(time, 60);
     const first = statuses.length ? statuses[0] : null;
@@ -453,6 +463,7 @@ export class AppointmentDialogComponent implements OnInit {
         });
       }
     }
+    this.customerSearch.disable({ emitEvent: false });
 
     // Set search display values
     if (a.visitTypeName) { this.visitTypeSearch.setValue(a.visitTypeName, { emitEvent: false }); this.selectedVisitTypeName.set(a.visitTypeName); }
@@ -586,12 +597,14 @@ export class AppointmentDialogComponent implements OnInit {
 
   // ── Customer ──────────────────────────────────────────────────
   onCustFocus() {
+    if (this.data.appointment) return;
     this.showCustomerDrop.set(true);
-    this.http.get<Customer[]>(`${environment.apiUrl}/customers?q=${encodeURIComponent(this.customerSearch.value || '')}`)
-      .subscribe(r => this.customerResults.set(r));
+    this.http.get<Customer[]>(`${environment.apiUrl}/customers?activeOnly=true&q=${encodeURIComponent(this.customerSearch.value || '')}`)
+      .subscribe(r => this.customerResults.set(r.filter(c => c.active)));
   }
   onCustomerBlur() { setTimeout(() => this.showCustomerDrop.set(false), 200); }
   selectCustomer(c: Customer) {
+    if (this.data.appointment || !c.active) return;
     this.selectedCustomer.set(c);
     this.customerSearch.setValue(c.lastName + ", " + c.firstName, { emitEvent: false });
     this.form.patchValue({ customerId: c.id });
@@ -668,7 +681,7 @@ export class AppointmentDialogComponent implements OnInit {
         setTimeout(() => {
           const payRef = this.dialog.open(QuickPayDialogComponent, {
             width: "480px",
-            data: { appointment: appt },
+            data: { appointment: appt, paidAmount: this.paidAmount() },
             disableClose: false,
           });
 
@@ -755,12 +768,16 @@ export class AppointmentDialogComponent implements OnInit {
   }
 
   openLogs() {
-    this.saveThenOpen("Audit Logs", appt => {
-      this.dialog.open(AuditLogsDialogComponent, {
-        width: "620px",
-        maxHeight: "80vh",
-        data: { appointment: appt },
-      });
+    if (!this.data.appointment?.id) return;
+    this.dialog.open(AuditLogsDialogComponent, {
+      width: "780px",
+      maxHeight: "82vh",
+      data: {
+        entityType: "APPOINTMENT",
+        entityId: this.data.appointment.id,
+        title: "Appointment Audit Log",
+        appointment: this.data.appointment
+      },
     });
   }
 
@@ -1001,7 +1018,7 @@ export class AllVisitsDialogComponent implements OnInit {
   visits   = signal<Appointment[]>([]);
   loading  = signal(true);
   filter   = ""; fromDate = ""; toDate = "";
-  today    = new Date().toISOString().slice(0,10);
+  today    = localDateStr();
   filtered = signal<Appointment[]>([]);
   constructor(@Inject(MAT_DIALOG_DATA) public data: any, public dialogRef: MatDialogRef<AllVisitsDialogComponent>, private http: HttpClient) {}
   ngOnInit() {
@@ -1068,8 +1085,8 @@ export class AllVisitsDialogComponent implements OnInit {
             <thead><tr>
               <th style="padding:7px 10px;text-align:left;background:var(--stone);border-bottom:1px solid var(--stone-mid);">Description</th>
               <th style="padding:7px 10px;text-align:left;background:var(--stone);border-bottom:1px solid var(--stone-mid);">Code</th>
-              <th style="padding:7px 10px;text-align:left;background:var(--stone);border-bottom:1px solid var(--stone-mid);width:60px;">Qty</th>
-              <th style="padding:7px 10px;text-align:left;background:var(--stone);border-bottom:1px solid var(--stone-mid);width:90px;">Unit $</th>
+              <th style="padding:7px 10px;text-align:left;background:var(--stone);border-bottom:1px solid var(--stone-mid);width:78px;">Qty</th>
+              <th style="padding:7px 10px;text-align:left;background:var(--stone);border-bottom:1px solid var(--stone-mid);width:100px;">Unit Fee</th>
               <th style="padding:7px 10px;text-align:left;background:var(--stone);border-bottom:1px solid var(--stone-mid);">Total</th>
               <th style="padding:7px 10px;background:var(--stone);border-bottom:1px solid var(--stone-mid);"></th>
             </tr></thead>
@@ -1077,16 +1094,20 @@ export class AllVisitsDialogComponent implements OnInit {
               @for (row of charges; track $index; let i = $index) {
                 <tr>
                   <td style="padding:6px 8px;"><input class="form-control" [(ngModel)]="row.description"/></td>
-                  <td style="padding:6px 8px;"><input class="form-control" [(ngModel)]="row.code" style="max-width:80px;"/></td>
-                  <td style="padding:6px 8px;"><input type="number" class="form-control" [(ngModel)]="row.qty" min="1" style="max-width:55px;"/></td>
-                  <td style="padding:6px 8px;"><input type="number" class="form-control" [(ngModel)]="row.unitPrice" step="0.01" style="max-width:80px;"/></td>
-                  <td style="padding:6px 8px;font-weight:600;">{{ (row.qty * row.unitPrice) | currency }}</td>
+                  <td style="padding:6px 8px;">
+                    <input class="form-control" [value]="row.code || '—'" readonly
+                           title="Charge code from Charge Master"
+                           style="max-width:100px;background:var(--stone);color:var(--ink-mid);cursor:default;"/>
+                  </td>
+                  <td style="padding:6px 8px;"><input type="text" inputmode="numeric" class="form-control" [(ngModel)]="row.qty" style="width:72px;"/></td>
+                  <td style="padding:6px 8px;"><input type="text" inputmode="decimal" class="form-control" [(ngModel)]="row.unitPrice" style="width:92px;"/></td>
+                  <td style="padding:6px 8px;font-weight:600;">{{ ((+row.qty || 0) * (+row.unitPrice || 0)) | currency }}</td>
                   <td style="padding:6px 8px;"><button class="btn btn-ghost btn-sm btn-icon" (click)="charges.splice(i,1)" style="color:var(--danger);">✕</button></td>
                 </tr>
               }
             </tbody>
           </table>
-          <button class="btn btn-outline btn-sm" style="margin-top:10px;" (click)="charges.push({description:'',code:'',qty:1,unitPrice:0})">+ Add Row</button>
+          <button class="btn btn-outline btn-sm" style="margin-top:10px;" (click)="addChargeRow()">+ Add Row</button>
           <div style="text-align:right;font-size:13px;margin-top:12px;color:var(--jade);">Total: <strong>{{ chargesTotal() | currency }}</strong></div>
         }
         @if (saveError()) { <div class="error-alert" style="margin-top:12px;">{{ saveError() }}</div> }
@@ -1107,7 +1128,30 @@ export class VisitNotesDialogComponent implements OnInit {
   charges: {description:string;code:string;qty:number;unitPrice:number;}[] = [];
   visitTypeCharge: {description:string;unitPrice:number} | null = null;
 
-  constructor(@Inject(MAT_DIALOG_DATA) public data: any, public dialogRef: MatDialogRef<VisitNotesDialogComponent>, private http: HttpClient, private snack: MatSnackBar) {}
+  constructor(
+    @Inject(MAT_DIALOG_DATA) public data: any,
+    public dialogRef: MatDialogRef<VisitNotesDialogComponent>,
+    private http: HttpClient,
+    private snack: MatSnackBar,
+    private dialog: MatDialog
+  ) {}
+
+  addChargeRow() {
+    const ref = this.dialog.open(ChargeCodePickerDialogComponent, {
+      width: "680px",
+      maxHeight: "82vh",
+    });
+    ref.afterClosed().subscribe((cc: ChargeCode | null) => {
+      if (!cc) return;
+      const qty = cc.unit && Number(cc.unit) > 0 ? Number(cc.unit) : 1;
+      this.charges.push({
+        description: cc.description,
+        code: cc.code,
+        qty,
+        unitPrice: Number(cc.unitPrice ?? 0),
+      });
+    });
+  }
 
   ngOnInit() {
     // Load SOAP notes
@@ -1128,15 +1172,21 @@ export class VisitNotesDialogComponent implements OnInit {
   }
 
   chargesTotal(): number {
-    const addl = this.charges.reduce((s, r) => s + r.qty * r.unitPrice, 0);
+    const addl = this.charges.reduce((s, r) => s + (Number(r.qty) || 0) * (Number(r.unitPrice) || 0), 0);
     const base  = this.visitTypeCharge ? Number(this.visitTypeCharge.unitPrice) : 0;
     return base + addl;
   }
 
   save() {
     this.saving.set(true); this.saveError.set("");
+    const sanitizedCharges = this.charges.map(r => ({
+      description: r.description ?? "",
+      code: r.code ?? "",
+      qty: Number(r.qty) || 0,
+      unitPrice: Number(r.unitPrice) || 0,
+    }));
     const saveNotes$ = this.http.post(`${environment.apiUrl}/appointments/${this.data.appointmentId}/notes`, { ...this.notes });
-    const saveCharges$ = this.http.put(`${environment.apiUrl}/appointments/${this.data.appointmentId}/charges`, this.charges);
+    const saveCharges$ = this.http.put(`${environment.apiUrl}/appointments/${this.data.appointmentId}/charges`, sanitizedCharges);
     forkJoin([saveNotes$, saveCharges$]).subscribe({
       next: () => { this.saving.set(false); this.snack.open("Notes saved.", "×", { duration: 2500 }); this.dialogRef.close(true); },
       error: e => { this.saving.set(false); this.saveError.set(e.error?.message ?? "Could not save."); }
@@ -1145,8 +1195,20 @@ export class VisitNotesDialogComponent implements OnInit {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// AUDIT LOGS DIALOG — new
+// AUDIT LOGS DIALOG
 // ═══════════════════════════════════════════════════════════════
+interface AuditLogEntry {
+  id: number | null;
+  action: string;
+  entityType: string;
+  entityId: number;
+  entityLabel?: string | null;
+  userId: number | null;
+  userName: string | null;
+  details: string | null;
+  createdAt: string | null;
+}
+
 @Component({
   selector: "app-audit-logs-dialog",
   standalone: true,
@@ -1154,34 +1216,52 @@ export class VisitNotesDialogComponent implements OnInit {
   template: `
     <div class="appt-modal">
       <div class="modal-header">
-        <h3>Audit Log</h3>
+        <h3>{{ data?.title || "Audit Log" }}</h3>
         <button class="close-btn" (click)="dialogRef.close()">✕</button>
       </div>
       <div class="modal-body">
-        <div class="audit-card">
-          <div class="audit-row">
-            <div class="audit-label">Created By</div>
-            <div class="audit-value">{{ data.appointment.createdByName || data.appointment.createdByUsername || "—" }}</div>
-            <div class="audit-ts">{{ data.appointment.createdAt | date:"medium" }}</div>
+        @if (loading()) {
+          <div class="audit-state">Loading audit logs...</div>
+        } @else if (error()) {
+          <div class="audit-state audit-error">{{ error() }}</div>
+        } @else if (!logs().length) {
+          <div class="audit-state">No audit logs recorded yet.</div>
+        } @else {
+          <div class="audit-table-wrap">
+            <table class="audit-table">
+              <thead>
+                <tr>
+                  @if (showRecordColumn) {
+                    <th>Record</th>
+                  }
+                  <th>Action</th>
+                  <th>Who</th>
+                  <th>When</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (entry of logs(); track $index) {
+                  <tr>
+                    @if (showRecordColumn) {
+                      <td class="record-cell">{{ entry.entityLabel || ("#" + entry.entityId) }}</td>
+                    }
+                    <td>
+                      <span class="action-badge" [class.created]="entry.action === 'CREATED'"
+                            [class.updated]="entry.action === 'UPDATED'"
+                            [class.deleted]="entry.action === 'DELETED'">
+                        {{ entry.action }}
+                      </span>
+                    </td>
+                    <td class="who-cell">{{ entry.userName || (entry.userId ? "User #" + entry.userId : "System") }}</td>
+                    <td class="when-cell">{{ entry.createdAt ? (entry.createdAt | date:"MMM d, y, h:mm:ss a") : "—" }}</td>
+                    <td class="details-cell">{{ entry.details || "—" }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
           </div>
-          @if (data.appointment.updatedBy) {
-            <div class="audit-row">
-              <div class="audit-label">Last Updated By</div>
-              <div class="audit-value">{{ data.appointment.updatedByName || ("User #" + data.appointment.updatedBy) }}</div>
-              <div class="audit-ts">{{ data.appointment.updatedAt | date:"medium" }}</div>
-            </div>
-          }
-          @if (data.appointment.deletedBy) {
-            <div class="audit-row deleted">
-              <div class="audit-label">Deleted By</div>
-              <div class="audit-value">{{ data.appointment.deletedByName || ("User #" + data.appointment.deletedBy) }}</div>
-              <div class="audit-ts">{{ data.appointment.deletedAt | date:"medium" }}</div>
-            </div>
-          }
-        </div>
-        <div style="margin-top:16px;padding:12px;background:var(--stone);border-radius:var(--radius);font-size:12px;color:var(--ink-light);">
-          ℹ️ Full audit trail available in the Admin → Audit Logs screen (coming soon).
-        </div>
+        }
       </div>
       <div class="modal-footer" style="padding:14px 24px;border-top:1px solid var(--stone-mid);display:flex;justify-content:flex-end;">
         <button class="btn btn-ghost" (click)="dialogRef.close()">Close</button>
@@ -1189,21 +1269,65 @@ export class VisitNotesDialogComponent implements OnInit {
     </div>
   `,
   styles: [`
-    .appt-modal{display:flex;flex-direction:column;max-height:80vh;}
+    .appt-modal{display:flex;flex-direction:column;max-height:82vh;}
     .modal-header{padding:18px 24px 14px;border-bottom:1px solid var(--stone-mid);display:flex;align-items:center;justify-content:space-between;}
-    .modal-header h3{font-family:var(--font-display);font-size:22px;color:var(--jade);}
+    .modal-header h3{font-family:var(--font-display);font-size:22px;color:var(--jade);margin:0;}
     .modal-body{padding:20px 24px;overflow-y:auto;flex:1;}
-    .audit-card{border-radius:var(--radius-lg);overflow:hidden;border:1px solid var(--stone-mid);}
-    .audit-row{display:flex;align-items:center;gap:16px;padding:14px 18px;border-bottom:1px solid var(--stone-mid);}
-    .audit-row:last-child{border-bottom:none;}
-    .audit-row.deleted{background:#fde8e6;}
-    .audit-label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-light);width:120px;flex-shrink:0;}
-    .audit-value{font-size:14px;font-weight:600;color:var(--ink);flex:1;}
-    .audit-ts{font-size:12px;color:var(--ink-light);white-space:nowrap;}
+    .audit-state{padding:24px;text-align:center;color:var(--ink-light);font-size:13px;}
+    .audit-error{color:var(--error,#b91c1c);}
+    .audit-table-wrap{border:1px solid var(--stone-mid);border-radius:var(--radius-lg);overflow-x:auto;}
+    .audit-table{width:100%;border-collapse:collapse;font-size:13px;}
+    .audit-table th{text-align:left;padding:10px 14px;background:var(--stone);color:var(--ink-mid);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;border-bottom:1px solid var(--stone-mid);}
+    .audit-table td{padding:11px 14px;border-bottom:1px solid var(--stone-mid);vertical-align:top;color:var(--ink);}
+    .audit-table tbody tr:last-child td{border-bottom:none;}
+    .audit-table tbody tr:hover{background:rgba(0,0,0,0.015);}
+    .action-badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.03em;background:var(--stone);color:var(--ink-mid);}
+    .action-badge.created{background:#e6f4ea;color:#137333;}
+    .action-badge.updated{background:#e8f0fe;color:#1967d2;}
+    .action-badge.deleted{background:#fce8e6;color:#c5221f;}
+    .record-cell{font-family:monospace;font-size:12px;font-weight:600;white-space:nowrap;color:var(--jade);}
+    .who-cell{font-weight:600;white-space:nowrap;}
+    .when-cell{white-space:nowrap;color:var(--ink-mid);font-size:12px;}
+    .details-cell{color:var(--ink-mid);word-break:break-word;line-height:1.45;}
   `]
 })
-export class AuditLogsDialogComponent {
-  constructor(@Inject(MAT_DIALOG_DATA) public data: any, public dialogRef: MatDialogRef<AuditLogsDialogComponent>) {}
+export class AuditLogsDialogComponent implements OnInit {
+  loading = signal(true);
+  error = signal("");
+  logs = signal<AuditLogEntry[]>([]);
+  showRecordColumn = false;
+
+  constructor(
+    @Inject(MAT_DIALOG_DATA) public data: any,
+    public dialogRef: MatDialogRef<AuditLogsDialogComponent>,
+    private http: HttpClient
+  ) {}
+
+  ngOnInit(): void {
+    const entityType = this.data?.entityType || "APPOINTMENT";
+    const entityId = this.data?.entityId ?? this.data?.appointment?.id ?? null;
+    this.showRecordColumn = entityId == null;
+    if (entityId == null && !this.data?.allowAllForType) {
+      this.loading.set(false);
+      this.error.set("Missing record ID.");
+      return;
+    }
+    const url = entityId != null
+      ? `${environment.apiUrl}/audit-logs?entityType=${encodeURIComponent(entityType)}&entityId=${entityId}`
+      : `${environment.apiUrl}/audit-logs?entityType=${encodeURIComponent(entityType)}`;
+    this.http
+      .get<AuditLogEntry[]>(url)
+      .subscribe({
+        next: rows => {
+          this.logs.set(rows || []);
+          this.loading.set(false);
+        },
+        error: err => {
+          this.error.set(err?.error?.message || "Failed to load audit logs.");
+          this.loading.set(false);
+        }
+      });
+  }
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -1220,22 +1344,58 @@ export class AuditLogsDialogComponent {
         <button class="close-btn" (click)="dialogRef.close()">✕</button>
       </div>
       <div class="modal-body">
-        <div style="background:var(--jade-mist);border-radius:var(--radius);padding:16px;text-align:center;margin-bottom:20px;">
-          <div style="font-size:12px;color:var(--jade);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px;">
+        <div style="background:var(--jade-mist);border-radius:var(--radius);padding:14px 16px;text-align:center;margin-bottom:20px;">
+          <div style="font-size:13px;color:var(--jade);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px;">
             {{ data.appointment.customerFullName }}
           </div>
-          <div style="font-size:11px;color:var(--ink-light);margin-bottom:8px;">
+          <div style="font-size:12px;color:var(--ink-light);">
             {{ data.appointment.apptDate | date:"mediumDate" }} · {{ data.appointment.visitTypeName || "Visit" }}
           </div>
-          <div style="font-family:var(--font-display);font-size:28px;color:var(--jade);font-weight:600;">
-            {{ data.appointment.chargeAmount | currency }}
-          </div>
-          <div style="font-size:11px;color:var(--ink-light);">Charge Amount</div>
         </div>
 
         <div style="display:flex;flex-direction:column;gap:14px;">
+          <!-- Line 1: Total Charge Amount -->
           <div class="form-group">
-            <label class="form-label">Amount ($) *</label>
+            <label class="form-label">Total Charge Amount ($)</label>
+            <input type="text" class="form-control" [value]="chargeAmount" readonly
+                   style="background:var(--stone);color:var(--ink);font-weight:600;"/>
+          </div>
+
+          <!-- Line 2: Discount Option -->
+          <div style="padding:12px;background:var(--stone);border-radius:var(--radius);border:1px solid var(--stone-mid);display:flex;flex-direction:column;gap:10px;">
+            <div class="form-group" style="margin:0;">
+              <label class="form-label">Discount</label>
+              <select class="form-control" [(ngModel)]="selectedDiscountCodeId" (ngModelChange)="onDiscountCodeChange($event)">
+                <option [ngValue]="null">— No Discount —</option>
+                @for (dc of discountCodes(); track dc.id) {
+                  <option [ngValue]="dc.id">
+                    {{ dc.code }} — {{ dc.description }}
+                    ({{ dc.discountType === 'FLAT' ? ('$' + dc.discountValue + ' Flat') : (dc.discountValue + '%') }})
+                  </option>
+                }
+              </select>
+            </div>
+            @if (discountType !== 'NONE') {
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end;">
+                <div class="form-group" style="margin:0;">
+                  <label class="form-label">
+                    {{ discountType === 'FLAT' ? 'Discount Amount ($)' : 'Discount Percentage (%)' }}
+                  </label>
+                  <input type="number" class="form-control" [(ngModel)]="discountValue"
+                         (ngModelChange)="onDiscountValueChange()" step="0.01" min="0"
+                         [max]="discountType === 'PCT' ? 100 : null"/>
+                </div>
+                <div style="font-size:12px;color:var(--jade);padding-bottom:8px;">
+                  <div>Applied: <strong>−{{ computedDiscountAmount() | currency }}</strong></div>
+                  <div>Final Due: <strong>{{ netAfterDiscount() | currency }}</strong></div>
+                </div>
+              </div>
+            }
+          </div>
+
+          <!-- Line 3: Paid Amount -->
+          <div class="form-group">
+            <label class="form-label">Paid Amount ($)</label>
             <input type="number" class="form-control" [(ngModel)]="amount"
                    step="0.01" min="0"/>
           </div>
@@ -1278,13 +1438,21 @@ export class AuditLogsDialogComponent {
   `,
   styles: [`.appt-modal{display:flex;flex-direction:column;max-height:80vh;} .modal-header{padding:18px 24px 14px;border-bottom:1px solid var(--stone-mid);display:flex;align-items:center;justify-content:space-between;} .modal-header h3{font-family:var(--font-display);font-size:22px;color:var(--jade);} .modal-body{padding:20px 24px;overflow-y:auto;flex:1;} .modal-footer{padding:14px 24px;border-top:1px solid var(--stone-mid);display:flex;align-items:center;gap:8px;}`]
 })
-export class QuickPayDialogComponent {
-  amount    = 0;
-  method    = "CARD";
-  reference = "";
-  payDate   = new Date().toISOString().slice(0, 10);
-  saving    = signal(false);
-  error     = signal("");
+export class QuickPayDialogComponent implements OnInit {
+  chargeAmount = 0;
+  amount       = 0;
+  method       = "CARD";
+  reference    = "";
+  payDate      = localDateStr();
+  saving       = signal(false);
+  error        = signal("");
+
+  discountCodes          = signal<DiscountCode[]>([]);
+  selectedDiscountCodeId: number | null = null;
+  discountCode           = "";
+  discountType: "NONE" | "FLAT" | "PCT" = "NONE";
+  discountValue          = 0;
+  hasExistingPayment     = false;
 
   constructor(
     @Inject(MAT_DIALOG_DATA) public data: any,
@@ -1292,27 +1460,114 @@ export class QuickPayDialogComponent {
     private http: HttpClient,
     private snack: MatSnackBar
   ) {
-    this.amount = data.appointment?.chargeAmount ?? 0;
+    this.chargeAmount = Number(data.appointment?.chargeAmount ?? 0);
+    this.amount       = data.paidAmount != null ? Number(data.paidAmount) : 0;
+    this.hasExistingPayment = data.paidAmount != null && Number(data.paidAmount) > 0;
+  }
+
+  ngOnInit(): void {
+    this.http.get<DiscountCode[]>(`${environment.apiUrl}/discount-codes?activeOnly=true`).subscribe({
+      next: rows => this.discountCodes.set(rows || []),
+      error: () => this.discountCodes.set([])
+    });
+
+    const apptId = this.data?.appointment?.id;
+    if (!apptId) return;
+    this.http.get<any>(`${environment.apiUrl}/appointments/${apptId}/payment`).subscribe({
+      next: p => {
+        if (p) {
+          this.hasExistingPayment = true;
+          if (p.amount != null) this.amount = Number(p.amount);
+          if (p.method) this.method = p.method;
+          if (p.reference != null) this.reference = p.reference;
+          if (p.paymentDate) this.payDate = p.paymentDate;
+          if (p.discountType && p.discountType !== "NONE") {
+            this.selectedDiscountCodeId = p.discountCodeId ?? null;
+            this.discountCode  = p.discountCode ?? "";
+            this.discountType  = p.discountType;
+            this.discountValue = Number(p.discountValue ?? 0);
+          }
+        }
+      },
+      error: () => {}
+    });
+  }
+
+  onDiscountCodeChange(codeId: number | null) {
+    if (codeId == null) {
+      this.selectedDiscountCodeId = null;
+      this.discountCode  = "";
+      this.discountType  = "NONE";
+      this.discountValue = 0;
+      if (!this.hasExistingPayment) this.amount = 0;
+      return;
+    }
+    const dc = this.discountCodes().find(d => d.id === codeId);
+    if (dc) {
+      this.selectedDiscountCodeId = dc.id;
+      this.discountCode  = dc.code;
+      this.discountType  = dc.discountType;
+      this.discountValue = Number(dc.discountValue ?? 0);
+      this.amount = this.netAfterDiscount();
+    }
+  }
+
+  onDiscountValueChange() {
+    if (this.discountType === "PCT" && this.discountValue > 100) {
+      this.discountValue = 100;
+    }
+    if (this.discountValue < 0 || Number.isNaN(this.discountValue)) {
+      this.discountValue = 0;
+    }
+    if (this.discountType !== "NONE") {
+      this.amount = this.netAfterDiscount();
+    }
+  }
+
+  computedDiscountAmount(): number {
+    const gross = Math.max(0, Number(this.chargeAmount) || 0);
+    const val = Math.max(0, Number(this.discountValue) || 0);
+    if (this.discountType === "FLAT") return Math.min(val, gross);
+    if (this.discountType === "PCT") return Math.min(gross, Number(((gross * val) / 100).toFixed(2)));
+    return 0;
+  }
+
+  netAfterDiscount(): number {
+    const gross = Math.max(0, Number(this.chargeAmount) || 0);
+    return Number(Math.max(0, gross - this.computedDiscountAmount()).toFixed(2));
   }
 
   save() {
-    if (!this.amount || this.amount <= 0) { this.error.set("Enter a valid amount."); return; }
+    const paid = Number(this.amount ?? 0);
+    const hasDiscount = this.discountType !== "NONE" && this.computedDiscountAmount() > 0;
+    if (paid < 0 || Number.isNaN(paid) || (paid === 0 && !hasDiscount)) {
+      this.error.set("Enter a valid amount.");
+      return;
+    }
+    if (this.discountType === "PCT" && (this.discountValue < 0 || this.discountValue > 100)) {
+      this.error.set("Discount percentage must be between 0 and 100.");
+      return;
+    }
     this.saving.set(true);
     this.error.set("");
     this.http.post(`${environment.apiUrl}/payments`, {
-      customerId:    this.data.appointment.customerId,
-      invoiceIds:    this.data.appointment.invoiceId ? [this.data.appointment.invoiceId] : [],
-      appointmentId: this.data.appointment.id,
-      amount:        this.amount,
-      method:        this.method,
-      reference:     this.reference,
-      paymentDate:   this.payDate,
-      notes:         `Payment for appointment on ${this.data.appointment.apptDate}`,
+      customerId:     this.data.appointment.customerId,
+      invoiceIds:     this.data.appointment.invoiceId ? [this.data.appointment.invoiceId] : [],
+      appointmentId:  this.data.appointment.id,
+      amount:         paid,
+      method:         this.method,
+      reference:      this.reference,
+      paymentDate:    this.payDate,
+      discountCodeId: this.selectedDiscountCodeId,
+      discountCode:   this.discountCode || null,
+      discountType:   this.discountType,
+      discountValue:  this.discountType === "NONE" ? 0 : Number(this.discountValue || 0),
+      notes:          `Payment for appointment on ${this.data.appointment.apptDate}`,
     }).subscribe({
       next: () => {
         this.saving.set(false);
         this.snack.open("Payment posted successfully.", "×", { duration: 3000 });
-        this.dialogRef.close({ paid: true, amount: this.amount });
+        this.dialogRef.close({ paid: true, amount: paid });
       },
       error: e => {
         this.saving.set(false);

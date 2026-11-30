@@ -34,7 +34,10 @@ public class BillingServiceImpl implements BillingService {
     private final UserRepository        userRepo;
     private final PaymentRepository     paymentRepo;
     private final ChargeCodeRepository  chargeCodeRepo;
-    private final ApptChargeRepository  apptChargeRepo;
+    private final ApptChargeRepository   apptChargeRepo;
+    private final RefundRepository       refundRepo;
+    private final AuditLogService        auditLogService;
+    private final DiscountCodeRepository discountCodeRepo;
 
     @Autowired
     public BillingServiceImpl(InvoiceRepository invoiceRepo,
@@ -44,15 +47,21 @@ public class BillingServiceImpl implements BillingService {
                                UserRepository userRepo,
                                PaymentRepository paymentRepo,
                                ChargeCodeRepository chargeCodeRepo,
-                               ApptChargeRepository apptChargeRepo) {
-        this.invoiceRepo    = invoiceRepo;
-        this.apptRepo       = apptRepo;
-        this.customerRepo   = customerRepo;
-        this.locationRepo   = locationRepo;
-        this.userRepo       = userRepo;
-        this.paymentRepo    = paymentRepo;
-        this.chargeCodeRepo = chargeCodeRepo;
-        this.apptChargeRepo = apptChargeRepo;
+                               ApptChargeRepository apptChargeRepo,
+                               RefundRepository refundRepo,
+                               AuditLogService auditLogService,
+                               DiscountCodeRepository discountCodeRepo) {
+        this.invoiceRepo      = invoiceRepo;
+        this.apptRepo         = apptRepo;
+        this.customerRepo     = customerRepo;
+        this.locationRepo     = locationRepo;
+        this.userRepo         = userRepo;
+        this.paymentRepo      = paymentRepo;
+        this.chargeCodeRepo   = chargeCodeRepo;
+        this.apptChargeRepo   = apptChargeRepo;
+        this.refundRepo       = refundRepo;
+        this.auditLogService  = auditLogService;
+        this.discountCodeRepo = discountCodeRepo;
     }
 
     // ── INVOICE GENERATION ──────────────────────────────────────────────────
@@ -60,8 +69,7 @@ public class BillingServiceImpl implements BillingService {
     @Override
     @Transactional
     public InvoiceResponse generateInvoiceFromAppointment(UUID tenantId, Long appointmentId, Long userId) {
-        Appointment appt = apptRepo.findById(appointmentId)
-            .filter(a -> a.getTenantId().equals(tenantId))
+        Appointment appt = apptRepo.findByIdAndTenantIdForUpdate(appointmentId, tenantId)
             .orElseThrow(() -> new ResourceNotFoundException("Appointment", appointmentId));
 
         if (appt.getInvoice() != null) {
@@ -104,11 +112,21 @@ public class BillingServiceImpl implements BillingService {
         req.setDiscountType("NONE");
         req.setDiscountValue(BigDecimal.ZERO);
 
+        paymentRepo.findByTenantIdAndAppointmentIdForUpdate(tenantId, appointmentId).ifPresent(pay -> {
+            if (pay.getDiscountType() != null && !"NONE".equals(pay.getDiscountType())
+                    && pay.getDiscountValue() != null && pay.getDiscountValue().compareTo(BigDecimal.ZERO) > 0) {
+                req.setDiscountCodeId(pay.getDiscountCodeId());
+                req.setDiscountCode(pay.getDiscountCode());
+                req.setDiscountType(pay.getDiscountType());
+                req.setDiscountValue(pay.getDiscountValue());
+            }
+        });
+
         InvoiceResponse created = createInvoice(tenantId, req, userId);
 
         // ── Back-link invoice on the appointment ──────────────────────────────
-        apptRepo.findById(appointmentId).ifPresent(a ->
-            invoiceRepo.findById(created.getId()).ifPresent(inv -> {
+        apptRepo.findByIdAndTenantId(appointmentId, tenantId).ifPresent(a ->
+            invoiceRepo.findByIdAndTenantId(created.getId(), tenantId).ifPresent(inv -> {
                 a.setInvoice(inv);
                 apptRepo.save(a);
             })
@@ -117,13 +135,20 @@ public class BillingServiceImpl implements BillingService {
         // ── Auto-apply any outstanding payment for this appointment ───────────
         // A payment is "outstanding" when it was collected before the invoice existed
         // (no invoice links yet). Apply up to the invoice balance.
-        paymentRepo.findByTenantIdAndAppointmentId(tenantId, appointmentId).ifPresent(pay -> {
+        paymentRepo.findByTenantIdAndAppointmentIdForUpdate(tenantId, appointmentId).ifPresent(pay -> {
+            if (!pay.getCustomer().getId().equals(appt.getCustomer().getId())) {
+                throw new BusinessException("Appointment payment customer does not match appointment customer.");
+            }
             if (pay.getInvoiceLinks().isEmpty()) {
-                invoiceRepo.findById(created.getId()).ifPresent(inv -> {
-                    BigDecimal balance  = inv.getNetAmount().subtract(inv.getPaidAmount());
-                    BigDecimal applying = pay.getAmount().min(balance);
+                invoiceRepo.findByIdAndTenantIdForUpdate(created.getId(), tenantId).ifPresent(inv -> {
+                    BigDecimal balance = inv.getNetAmount().subtract(inv.getPaidAmount());
+                    BigDecimal refunded = Optional.ofNullable(refundRepo.totalRefundedForPayment(tenantId, pay.getId()))
+                        .orElse(BigDecimal.ZERO);
+                    BigDecimal unallocated = pay.getAmount().subtract(refunded).max(BigDecimal.ZERO);
+                    BigDecimal applying = unallocated.min(balance);
                     if (applying.compareTo(BigDecimal.ZERO) > 0) {
                         PaymentInvoiceLink link = new PaymentInvoiceLink();
+                        link.setTenantId(tenantId);
                         link.setPayment(pay);
                         link.setInvoice(inv);
                         link.setAmountApplied(applying);
@@ -143,13 +168,13 @@ public class BillingServiceImpl implements BillingService {
             }
         });
 
-        return toResponse(invoiceRepo.findById(created.getId()).orElseThrow());
+        return toResponse(findInvoiceOrThrow(tenantId, created.getId()));
     }
 
     @Override
     @Transactional
     public InvoiceResponse createInvoice(UUID tenantId, InvoiceRequest req, Long userId) {
-        Customer customer = customerRepo.findById(req.getCustomerId())
+        Customer customer = customerRepo.findByIdAndTenantId(req.getCustomerId(), tenantId)
             .orElseThrow(() -> new ResourceNotFoundException("Customer", req.getCustomerId()));
         if (!customer.isActive())
             throw new BusinessException("Customer is inactive. Reactivate before creating invoices.");
@@ -160,21 +185,51 @@ public class BillingServiceImpl implements BillingService {
         invoice.setCustomer(customer);
         invoice.setInvoiceDate(LocalDate.now());
         invoice.setDueDate(req.getDueDate());
-        invoice.setDiscountType(req.getDiscountType() != null ? req.getDiscountType() : "NONE");
-        invoice.setDiscountValue(req.getDiscountValue() != null ? req.getDiscountValue() : BigDecimal.ZERO);
+        ResolvedDiscount disc = resolveDiscount(tenantId, req.getDiscountCodeId(), req.getDiscountCode(),
+                req.getDiscountType(), req.getDiscountValue());
+        invoice.setDiscountCodeId(disc.codeId());
+        invoice.setDiscountCode(disc.code());
+        invoice.setDiscountType(disc.type());
+        invoice.setDiscountValue(disc.value());
         invoice.setNotes(req.getNotes());
         invoice.setStatus(InvoiceStatus.ISSUED);
+        userRepo.findByIdAndTenantId(userId, tenantId).ifPresent(invoice::setCreatedBy);
 
-        if (req.getLocationId() != null)
-            locationRepo.findById(req.getLocationId()).ifPresent(invoice::setLocation);
-        if (req.getAppointmentId() != null)
-            apptRepo.findById(req.getAppointmentId()).ifPresent(invoice::setAppointment);
+        Appointment linkedAppointment = null;
+        if (req.getAppointmentId() != null) {
+            linkedAppointment = apptRepo.findByIdAndTenantIdForUpdate(req.getAppointmentId(), tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Appointment", req.getAppointmentId()));
+            if (linkedAppointment.getInvoice() != null) {
+                throw new BusinessException("This appointment already has an invoice.");
+            }
+            if (linkedAppointment.getCustomer() == null
+                    || !linkedAppointment.getCustomer().getId().equals(customer.getId())) {
+                throw new BusinessException("The invoice customer must match the appointment customer.");
+            }
+            invoice.setAppointment(linkedAppointment);
+        }
+        if (req.getLocationId() != null) {
+            Location selectedLocation = locationRepo.findByIdAndTenantId(req.getLocationId(), tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Location", req.getLocationId()));
+            if (linkedAppointment != null && linkedAppointment.getLocation() != null
+                    && !linkedAppointment.getLocation().getId().equals(selectedLocation.getId())) {
+                throw new BusinessException("The invoice location must match the appointment location.");
+            }
+            invoice.setLocation(selectedLocation);
+        } else if (linkedAppointment != null) {
+            invoice.setLocation(linkedAppointment.getLocation());
+        }
 
-        List<InvoiceLineItem> items = buildLineItems(req.getLineItems(), invoice);
+        List<InvoiceLineItem> items = buildLineItems(tenantId, req.getLineItems(), invoice);
         invoice.getLineItems().addAll(items);
         recalculateTotals(invoice);
 
         invoice = invoiceRepo.save(invoice);
+        if (linkedAppointment != null) {
+            linkedAppointment.setInvoice(invoice);
+            apptRepo.save(linkedAppointment);
+        }
+        recordAudit(tenantId, "CREATED", "INVOICE", invoice.getId(), userId, null, snapshotInvoice(invoice));
         log.info("Invoice " + invoice.getInvoiceNumber() + " created for tenant " + tenantId);
         return toResponse(invoice);
     }
@@ -182,29 +237,51 @@ public class BillingServiceImpl implements BillingService {
     @Override
     @Transactional
     public InvoiceResponse updateInvoice(UUID tenantId, Long invoiceId, InvoiceRequest req, Long userId) {
-        Invoice invoice = findInvoiceOrThrow(tenantId, invoiceId);
+        Invoice invoice = invoiceRepo.findByIdAndTenantIdForUpdate(invoiceId, tenantId)
+            .orElseThrow(() -> new ResourceNotFoundException("Invoice", invoiceId));
         if (invoice.getStatus() == InvoiceStatus.VOID)
             throw new BusinessException("Cannot edit a voided invoice");
 
+        Map<String, Object> oldSnapshot = snapshotInvoice(invoice);
+
         invoice.getLineItems().clear();
-        invoice.getLineItems().addAll(buildLineItems(req.getLineItems(), invoice));
-        invoice.setDiscountType(req.getDiscountType());
-        invoice.setDiscountValue(req.getDiscountValue());
+        invoice.getLineItems().addAll(buildLineItems(tenantId, req.getLineItems(), invoice));
+        ResolvedDiscount disc = resolveDiscount(tenantId, req.getDiscountCodeId(), req.getDiscountCode(),
+                req.getDiscountType(), req.getDiscountValue());
+        invoice.setDiscountCodeId(disc.codeId());
+        invoice.setDiscountCode(disc.code());
+        invoice.setDiscountType(disc.type());
+        invoice.setDiscountValue(disc.value());
         invoice.setNotes(req.getNotes());
         recalculateTotals(invoice);
-        return toResponse(invoiceRepo.save(invoice));
+        if (invoice.getNetAmount().compareTo(invoice.getPaidAmount()) < 0) {
+            throw new BusinessException("The revised invoice total cannot be less than payments already applied.");
+        }
+        refreshInvoicePaymentStatus(invoice);
+        Invoice saved = invoiceRepo.save(invoice);
+        recordDiffAudit(tenantId, "INVOICE", saved.getId(), userId, oldSnapshot, snapshotInvoice(saved));
+        return toResponse(saved);
     }
 
     @Override
     @Transactional
     public InvoiceResponse voidInvoice(UUID tenantId, Long invoiceId, Long userId) {
-        Invoice invoice = findInvoiceOrThrow(tenantId, invoiceId);
-        if (invoice.getStatus() == InvoiceStatus.PAID)
-            throw new BusinessException("Cannot void a fully paid invoice. Issue a refund first.");
+        Invoice invoice = invoiceRepo.findByIdAndTenantIdForUpdate(invoiceId, tenantId)
+            .orElseThrow(() -> new ResourceNotFoundException("Invoice", invoiceId));
+        if (invoice.getPaidAmount().compareTo(BigDecimal.ZERO) > 0)
+            throw new BusinessException("Cannot void an invoice with payments applied. Issue a refund first.");
+        String oldStatus = invoice.getStatus() != null ? invoice.getStatus().name() : "";
         invoice.setStatus(InvoiceStatus.VOID);
         invoice.setVoidedAt(java.time.Instant.now());
-        userRepo.findById(userId).ifPresent(invoice::setVoidedBy);
-        return toResponse(invoiceRepo.save(invoice));
+        userRepo.findByIdAndTenantId(userId, tenantId).ifPresent(invoice::setVoidedBy);
+        Invoice saved = invoiceRepo.save(invoice);
+        Map<String, Object> newVal = new LinkedHashMap<>();
+        newVal.put("invoiceNumber", saved.getInvoiceNumber());
+        newVal.put("status", InvoiceStatus.VOID.name());
+        newVal.put("event", "Invoice voided");
+        recordAudit(tenantId, "DELETED", "INVOICE", saved.getId(), userId,
+                Map.of("status", oldStatus), newVal);
+        return toResponse(saved);
     }
 
     @Override
@@ -225,115 +302,247 @@ public class BillingServiceImpl implements BillingService {
     @Override
     @Transactional
     public void postPayment(UUID tenantId, PaymentRequest req, Long userId) {
-        // ── 1. Resolve appointment (if provided) ─────────────────────────────
-        Appointment appointment = null;
-        if (req.getAppointmentId() != null) {
-            appointment = apptRepo.findById(req.getAppointmentId())
-                .filter(a -> a.getTenantId().equals(tenantId))
-                .orElse(null);
-
-            // If the appointment has an invoice already, ensure invoiceIds includes it
-            if (appointment != null && appointment.getInvoice() != null) {
-                Long invId = appointment.getInvoice().getId();
-                if (req.getInvoiceIds() == null || req.getInvoiceIds().isEmpty()) {
-                    req.setInvoiceIds(List.of(invId));
-                }
-            }
+        ResolvedDiscount payDiscount = resolveDiscount(
+                tenantId, req.getDiscountCodeId(), req.getDiscountCode(),
+                req.getDiscountType(), req.getDiscountValue());
+        boolean hasDiscount = !"NONE".equals(payDiscount.type())
+                && payDiscount.value().compareTo(BigDecimal.ZERO) > 0;
+        if (req.getAmount() == null || req.getAmount().compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException("Payment amount cannot be negative.");
         }
-
-        // ── 2. Duplicate payment check ────────────────────────────────────────
-        // If a payment already exists for this appointment, UPDATE it instead
-        // of creating a duplicate. This fixes the "reopening the Quick Pay
-        // dialog and clicking Post Payment again creates a second payment" bug.
-        if (appointment != null) {
-            final Appointment finalAppt = appointment;
-            java.util.Optional<Payment> existing =
-                paymentRepo.findByTenantIdAndAppointmentId(tenantId, req.getAppointmentId());
-            if (existing.isPresent()) {
-                Payment pay = existing.get();
-                pay.setMethod(req.getMethod());
-                pay.setAmount(req.getAmount());
-                pay.setPaymentDate(req.getPaymentDate() != null ? req.getPaymentDate() : LocalDate.now());
-                pay.setReference(req.getReference());
-                pay.setNotes(req.getNotes());
-                paymentRepo.save(pay);
-                // Recompute invoice paid amounts
-                if (!pay.getInvoiceLinks().isEmpty()) {
-                    pay.getInvoiceLinks().forEach(link -> {
-                        Invoice inv = link.getInvoice();
-                        link.setAmountApplied(pay.getAmount());
-                        inv.setPaidAmount(pay.getAmount().setScale(2, RoundingMode.HALF_UP));
-                        inv.setStatus(pay.getAmount().compareTo(inv.getNetAmount()) >= 0
-                            ? InvoiceStatus.PAID : InvoiceStatus.PARTIAL);
-                        invoiceRepo.save(inv);
-                    });
-                }
-                log.info("Payment " + pay.getPaymentNumber() + " updated (appointment " + req.getAppointmentId() + ")");
-                return;
-            }
+        if (req.getAmount().compareTo(BigDecimal.ZERO) == 0 && !hasDiscount) {
+            throw new BusinessException("Payment amount must be greater than zero.");
         }
-
-        // ── 3. Resolve invoices ───────────────────────────────────────────────
-        final boolean hasInvoices = req.getInvoiceIds() != null && !req.getInvoiceIds().isEmpty();
-        List<Invoice> invoices = hasInvoices
-            ? req.getInvoiceIds().stream()
-                .map(id -> findInvoiceOrThrow(tenantId, id))
-                .toList()
-            : List.of();
-
-        invoices.forEach(inv -> {
-            if (inv.getStatus() == InvoiceStatus.VOID)
-                throw new BusinessException("Cannot post payment to voided invoice: " + inv.getInvoiceNumber());
-        });
-
-        Customer customer = customerRepo.findById(req.getCustomerId())
+        Customer customer = customerRepo.findByIdAndTenantId(req.getCustomerId(), tenantId)
             .orElseThrow(() -> new ResourceNotFoundException("Customer", req.getCustomerId()));
         if (!customer.isActive())
             throw new BusinessException("Customer is inactive. Reactivate before posting payments.");
 
-        // ── 4. Create new payment ─────────────────────────────────────────────
-        Payment payment = new Payment();
-        payment.setTenantId(tenantId);
-        payment.setPaymentNumber(generatePaymentNumber(tenantId));
-        payment.setCustomer(customer);
+        Appointment appointment = null;
+        if (req.getAppointmentId() != null) {
+            appointment = apptRepo.findByIdAndTenantIdForUpdate(req.getAppointmentId(), tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Appointment", req.getAppointmentId()));
+            if (appointment.getCustomer() == null || !appointment.getCustomer().getId().equals(customer.getId())) {
+                throw new BusinessException("Payment customer must match the appointment customer.");
+            }
+            if ((req.getInvoiceIds() == null || req.getInvoiceIds().isEmpty()) && appointment.getInvoice() != null) {
+                req.setInvoiceIds(List.of(appointment.getInvoice().getId()));
+            }
+        }
+
+        Payment existing = appointment == null ? null : paymentRepo
+            .findByTenantIdAndAppointmentIdForUpdate(tenantId, req.getAppointmentId()).orElse(null);
+
+        List<Long> requestedIds = req.getInvoiceIds() == null ? new ArrayList<>() : new ArrayList<>(req.getInvoiceIds());
+        if (existing != null && requestedIds.isEmpty()) {
+            existing.getInvoiceLinks().forEach(link -> requestedIds.add(link.getInvoice().getId()));
+        }
+        if (new HashSet<>(requestedIds).size() != requestedIds.size()) {
+            throw new BusinessException("An invoice may only be allocated once per payment.");
+        }
+        List<Long> idsToLock = new ArrayList<>(requestedIds);
+        if (existing != null) {
+            existing.getInvoiceLinks().forEach(link -> idsToLock.add(link.getInvoice().getId()));
+        }
+        List<Long> sortedIdsToLock = idsToLock.stream().distinct().sorted().toList(); // stable lock order prevents deadlocks
+
+        Map<Long, Invoice> lockedInvoices = new HashMap<>();
+        for (Long id : sortedIdsToLock) {
+            Invoice invoice = invoiceRepo.findByIdAndTenantIdForUpdate(id, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Invoice", id));
+            if (!invoice.getCustomer().getId().equals(customer.getId())) {
+                throw new BusinessException("Payment and invoice must belong to the same customer.");
+            }
+            lockedInvoices.put(id, invoice);
+        }
+        List<Invoice> invoices = requestedIds.stream().map(lockedInvoices::get).toList();
+        for (Invoice invoice : invoices) {
+            if (invoice.getStatus() == InvoiceStatus.VOID)
+                throw new BusinessException("Cannot post payment to voided invoice: " + invoice.getInvoiceNumber());
+        }
+
+        Payment payment = existing;
+        boolean isUpdate = payment != null;
+        Map<String, Object> oldPaymentSnapshot = isUpdate ? snapshotPayment(payment) : null;
+        if (payment == null) {
+            payment = new Payment();
+            payment.setTenantId(tenantId);
+            payment.setPaymentNumber(generatePaymentNumber(tenantId));
+            payment.setCustomer(customer);
+            payment.setAppointment(appointment);
+            userRepo.findByIdAndTenantId(userId, tenantId).ifPresent(payment::setCreatedBy);
+        } else {
+            if (!payment.getCustomer().getId().equals(customer.getId())) {
+                throw new BusinessException("Existing appointment payment belongs to a different customer.");
+            }
+            BigDecimal alreadyRefunded = Optional.ofNullable(
+                    refundRepo.totalRefundedForPayment(tenantId, payment.getId())).orElse(BigDecimal.ZERO);
+            if (alreadyRefunded.compareTo(BigDecimal.ZERO) > 0) {
+                throw new BusinessException("A payment with an issued refund cannot be edited. Record a separate payment instead.");
+            }
+            // Remove the old allocations from invoice balances before applying the edited payment.
+            for (PaymentInvoiceLink oldLink : new ArrayList<>(payment.getInvoiceLinks())) {
+                Invoice oldInvoice = lockedInvoices.get(oldLink.getInvoice().getId());
+                BigDecimal adjusted = oldInvoice.getPaidAmount().subtract(oldLink.getAmountApplied()).max(BigDecimal.ZERO);
+                oldInvoice.setPaidAmount(adjusted);
+                refreshInvoicePaymentStatus(oldInvoice);
+                invoiceRepo.save(oldInvoice);
+            }
+            payment.getInvoiceLinks().clear();
+        }
+
+        BigDecimal appliedDiscountAmount = BigDecimal.ZERO;
+        if (hasDiscount) {
+            if (!invoices.isEmpty()) {
+                appliedDiscountAmount = applyDiscountToInvoices(tenantId, userId, invoices, payDiscount);
+            } else if (appointment != null) {
+                BigDecimal baseCharge = appointment.getChargeAmount() != null
+                        ? appointment.getChargeAmount() : BigDecimal.ZERO;
+                appliedDiscountAmount = computeDiscountAmount(baseCharge, payDiscount.type(), payDiscount.value());
+            } else {
+                appliedDiscountAmount = payDiscount.value().setScale(2, RoundingMode.HALF_UP);
+            }
+        }
+        if (req.getAmount().compareTo(BigDecimal.ZERO) == 0 && appliedDiscountAmount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException("Payment amount must be greater than zero.");
+        }
+
         payment.setMethod(req.getMethod());
-        payment.setAmount(req.getAmount());
+        payment.setAmount(req.getAmount().setScale(2, RoundingMode.HALF_UP));
         payment.setPaymentDate(req.getPaymentDate() != null ? req.getPaymentDate() : LocalDate.now());
+        payment.setDiscountCodeId(payDiscount.codeId());
+        payment.setDiscountCode(payDiscount.code());
+        payment.setDiscountType(payDiscount.type());
+        payment.setDiscountValue(payDiscount.value());
+        payment.setDiscountAmount(appliedDiscountAmount);
         payment.setReference(req.getReference());
         payment.setNotes(req.getNotes());
-        payment.setAppointment(appointment);
-        userRepo.findById(userId).ifPresent(payment::setCreatedBy);
 
         BigDecimal remaining = req.getAmount();
-
+        Map<Long, BigDecimal> allocations = req.getAllocation();
+        if (allocations != null && !requestedIds.containsAll(allocations.keySet())) {
+            throw new BusinessException("An allocation was supplied for an invoice not included in invoiceIds.");
+        }
         for (Invoice invoice : invoices) {
-            if (remaining.compareTo(BigDecimal.ZERO) <= 0) break;
-
-            BigDecimal balance = invoice.getNetAmount().subtract(invoice.getPaidAmount());
-            if (balance.compareTo(BigDecimal.ZERO) <= 0) continue;
-
-            BigDecimal applying = Optional.ofNullable(req.getAllocation())
-                .map(alloc -> alloc.get(invoice.getId()))
-                .filter(a -> a != null && a.compareTo(BigDecimal.ZERO) > 0)
-                .orElse(remaining.min(balance));
+            BigDecimal balance = invoice.getNetAmount().subtract(invoice.getPaidAmount()).max(BigDecimal.ZERO);
+            BigDecimal requested = allocations == null ? null : allocations.get(invoice.getId());
+            if (requested != null) {
+                if (requested.compareTo(BigDecimal.ZERO) <= 0)
+                    throw new BusinessException("Allocation amounts must be positive.");
+                if (requested.compareTo(balance) > 0)
+                    throw new BusinessException("Allocation exceeds the remaining balance for " + invoice.getInvoiceNumber());
+                if (requested.compareTo(remaining) > 0)
+                    throw new BusinessException("Total allocated amount exceeds payment amount.");
+            }
+            BigDecimal applying = requested != null ? requested : remaining.min(balance);
+            if (applying.compareTo(BigDecimal.ZERO) <= 0) continue;
 
             PaymentInvoiceLink link = new PaymentInvoiceLink();
+            link.setTenantId(tenantId);
             link.setPayment(payment);
             link.setInvoice(invoice);
             link.setAmountApplied(applying);
             payment.getInvoiceLinks().add(link);
 
-            BigDecimal newPaid = invoice.getPaidAmount().add(applying).setScale(2, RoundingMode.HALF_UP);
-            invoice.setPaidAmount(newPaid);
-            invoice.setStatus(newPaid.compareTo(invoice.getNetAmount()) >= 0
-                ? InvoiceStatus.PAID : InvoiceStatus.PARTIAL);
+            invoice.setPaidAmount(invoice.getPaidAmount().add(applying).setScale(2, RoundingMode.HALF_UP));
+            refreshInvoicePaymentStatus(invoice);
             invoiceRepo.save(invoice);
-
             remaining = remaining.subtract(applying);
         }
+        payment = paymentRepo.save(payment);
+        if (isUpdate) {
+            recordDiffAudit(tenantId, "PAYMENT", payment.getId(), userId, oldPaymentSnapshot, snapshotPayment(payment));
+        } else {
+            recordAudit(tenantId, "CREATED", "PAYMENT", payment.getId(), userId, null, snapshotPayment(payment));
+        }
+        log.info("Payment " + payment.getPaymentNumber() + " posted/updated for tenant " + tenantId);
+    }
 
-        paymentRepo.save(payment);
-        log.info("Payment " + payment.getPaymentNumber() + " posted for tenant " + tenantId);
+    private void recordAudit(UUID tenantId, String action, String entityType, Long entityId, Long userId,
+                             Map<String, Object> oldValue, Map<String, Object> newValue) {
+        if (auditLogService != null) {
+            auditLogService.record(tenantId, action, entityType, entityId, userId, oldValue, newValue);
+        }
+    }
+
+    private void recordDiffAudit(UUID tenantId, String entityType, Long entityId, Long userId,
+                                 Map<String, Object> oldSnapshot, Map<String, Object> newSnapshot) {
+        Map<String, Object> oldDiff = new LinkedHashMap<>();
+        Map<String, Object> newDiff = new LinkedHashMap<>();
+        Set<String> keys = new LinkedHashSet<>(oldSnapshot.keySet());
+        keys.addAll(newSnapshot.keySet());
+        for (String key : keys) {
+            Object before = oldSnapshot.get(key);
+            Object after = newSnapshot.get(key);
+            if (!Objects.equals(before, after)) {
+                oldDiff.put(key, before);
+                newDiff.put(key, after);
+            }
+        }
+        if (!oldDiff.isEmpty()) {
+            recordAudit(tenantId, "UPDATED", entityType, entityId, userId, oldDiff, newDiff);
+        }
+    }
+
+    private Map<String, Object> snapshotInvoice(Invoice inv) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        if (inv.getInvoiceNumber() != null) m.put("invoiceNumber", inv.getInvoiceNumber());
+        if (inv.getCustomer() != null) {
+            m.put("customer", inv.getCustomer().getFirstName() + " " + inv.getCustomer().getLastName());
+        }
+        if (inv.getStatus() != null) m.put("status", inv.getStatus().name());
+        if (inv.getGrossAmount() != null) m.put("grossAmount", inv.getGrossAmount().setScale(2, RoundingMode.HALF_UP).toPlainString());
+        if (inv.getDiscountCode() != null && !inv.getDiscountCode().isBlank()) {
+            m.put("discountCode", inv.getDiscountCode());
+        }
+        if (inv.getDiscountType() != null) m.put("discountType", inv.getDiscountType());
+        if (inv.getDiscountValue() != null) m.put("discountValue", inv.getDiscountValue().setScale(2, RoundingMode.HALF_UP).toPlainString());
+        if (inv.getNetAmount() != null) m.put("netAmount", inv.getNetAmount().setScale(2, RoundingMode.HALF_UP).toPlainString());
+        if (inv.getDueDate() != null) m.put("dueDate", inv.getDueDate().toString());
+        if (inv.getLineItems() != null && !inv.getLineItems().isEmpty()) {
+            String lines = inv.getLineItems().stream()
+                    .map(li -> li.getDescription() + " x" + li.getQuantity().stripTrailingZeros().toPlainString()
+                            + " ($" + li.getUnitPrice().setScale(2, RoundingMode.HALF_UP).toPlainString() + ")")
+                    .collect(Collectors.joining(", "));
+            m.put("items", lines);
+        }
+        if (inv.getNotes() != null && !inv.getNotes().isBlank()) m.put("notes", inv.getNotes());
+        return m;
+    }
+
+    private Map<String, Object> snapshotPayment(Payment p) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        if (p.getPaymentNumber() != null) m.put("paymentNumber", p.getPaymentNumber());
+        if (p.getCustomer() != null) {
+            m.put("customer", p.getCustomer().getFirstName() + " " + p.getCustomer().getLastName());
+        }
+        if (p.getAmount() != null) m.put("amount", p.getAmount().setScale(2, RoundingMode.HALF_UP).toPlainString());
+        if (p.getMethod() != null) m.put("method", p.getMethod().name());
+        if (p.getPaymentDate() != null) m.put("paymentDate", p.getPaymentDate().toString());
+        if (p.getReference() != null && !p.getReference().isBlank()) m.put("reference", p.getReference());
+        if (p.getDiscountCode() != null && !p.getDiscountCode().isBlank()) m.put("discountCode", p.getDiscountCode());
+        if (p.getDiscountAmount() != null && p.getDiscountAmount().compareTo(BigDecimal.ZERO) > 0) {
+            m.put("discountAmount", p.getDiscountAmount().setScale(2, RoundingMode.HALF_UP).toPlainString());
+        }
+        if (p.getInvoiceLinks() != null && !p.getInvoiceLinks().isEmpty()) {
+            String invNums = p.getInvoiceLinks().stream()
+                    .map(l -> l.getInvoice().getInvoiceNumber())
+                    .collect(Collectors.joining(", "));
+            m.put("invoices", invNums);
+        }
+        if (p.getNotes() != null && !p.getNotes().isBlank()) m.put("notes", p.getNotes());
+        return m;
+    }
+
+    private void refreshInvoicePaymentStatus(Invoice invoice) {
+        if (invoice.getStatus() == InvoiceStatus.VOID) return;
+        if (invoice.getPaidAmount().compareTo(invoice.getNetAmount()) >= 0) {
+            invoice.setStatus(InvoiceStatus.PAID);
+        } else if (invoice.getPaidAmount().compareTo(BigDecimal.ZERO) > 0) {
+            invoice.setStatus(InvoiceStatus.PARTIAL);
+        } else {
+            invoice.setStatus(InvoiceStatus.ISSUED);
+        }
     }
 
     @Override
@@ -345,11 +554,12 @@ public class BillingServiceImpl implements BillingService {
 
         if (invoiceId != null) {
             payments = paymentRepo.findByInvoiceId(tenantId, invoiceId);
-        } else if (from != null && to != null) {
-            payments = paymentRepo.findByDateRange(tenantId, from, to);
+        } else if (from != null || to != null) {
+            LocalDate effectiveFrom = from != null ? from : LocalDate.of(1900, 1, 1);
+            LocalDate effectiveTo   = to   != null ? to   : LocalDate.of(2999, 12, 31);
+            payments = paymentRepo.findByDateRange(tenantId, effectiveFrom, effectiveTo);
         } else {
-            LocalDate todayYearStart = LocalDate.now().withDayOfYear(1);
-            payments = paymentRepo.findByDateRange(tenantId, todayYearStart, LocalDate.now());
+            payments = paymentRepo.findByTenantIdOrderByPaymentDateDesc(tenantId);
         }
 
         return payments.stream().map(p -> {
@@ -415,8 +625,11 @@ public class BillingServiceImpl implements BillingService {
 
         BigDecimal gross = invoices.stream()
             .map(Invoice::getGrossAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal collected = payments.stream()
+        BigDecimal paymentsCollected = payments.stream()
             .map(Payment::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal refundsIssued = refundRepo.findByDateRange(tenantId, from, to).stream()
+            .map(Refund::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal collected = paymentsCollected.subtract(refundsIssued);
         BigDecimal outstanding = invoices.stream()
             .filter(i -> i.getStatus() != InvoiceStatus.VOID)
             .map(i -> i.getNetAmount().subtract(i.getPaidAmount()))
@@ -467,53 +680,149 @@ public class BillingServiceImpl implements BillingService {
     // ── PRIVATE HELPERS ──────────────────────────────────────────────────────
 
     private String generateInvoiceNumber(UUID tenantId) {
-        int seq = invoiceRepo.findMaxInvoiceSequence(tenantId) + 1;
-        return String.format("INV-%04d", seq);
+        return String.format("INV-%04d", invoiceRepo.nextInvoiceNumber());
     }
 
     private String generatePaymentNumber(UUID tenantId) {
-        int seq = paymentRepo.findMaxPaymentSequence(tenantId) + 1;
-        return String.format("PAY-%04d", seq);
+        return String.format("PAY-%04d", paymentRepo.nextPaymentNumber());
     }
 
     private List<InvoiceLineItem> buildLineItems(
-            List<InvoiceRequest.LineItemRequest> requests, Invoice invoice) {
+            UUID tenantId, List<InvoiceRequest.LineItemRequest> requests, Invoice invoice) {
+        if (requests == null || requests.isEmpty()) {
+            throw new BusinessException("An invoice must contain at least one line item.");
+        }
         List<InvoiceLineItem> items = new ArrayList<>();
         for (int i = 0; i < requests.size(); i++) {
             InvoiceRequest.LineItemRequest req = requests.get(i);
+            if (req.getQuantity() == null || req.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
+                throw new BusinessException("Invoice line item quantity must be greater than zero.");
+            }
+            if (req.getUnitPrice() == null || req.getUnitPrice().compareTo(BigDecimal.ZERO) < 0) {
+                throw new BusinessException("Invoice line item unit price cannot be negative or null.");
+            }
             InvoiceLineItem item = new InvoiceLineItem();
+            item.setTenantId(tenantId);
             item.setInvoice(invoice);
             item.setDescription(req.getDescription());
             item.setChargeCodeStr(req.getChargeCode());
             item.setQuantity(req.getQuantity());
             item.setUnitPrice(req.getUnitPrice());
             item.setSortOrder((short) i);
-            if (req.getChargeCodeId() != null)
-                chargeCodeRepo.findById(req.getChargeCodeId()).ifPresent(item::setChargeCode);
+            if (req.getChargeCodeId() != null) {
+                item.setChargeCode(chargeCodeRepo.findByIdAndTenantId(req.getChargeCodeId(), tenantId)
+                    .orElseThrow(() -> new ResourceNotFoundException("ChargeCode", req.getChargeCodeId())));
+            }
             items.add(item);
         }
         return items;
     }
 
+    private void validateDiscount(String type, BigDecimal value) {
+        if (value == null || value.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException("Discount value cannot be negative.");
+        }
+        if (!Set.of("NONE", "PCT", "FLAT").contains(type)) {
+            throw new BusinessException("Discount type must be NONE, PCT or FLAT.");
+        }
+        if ("PCT".equals(type) && value.compareTo(new BigDecimal("100")) > 0) {
+            throw new BusinessException("Percentage discount cannot exceed 100%.");
+        }
+        if ("NONE".equals(type) && value.compareTo(BigDecimal.ZERO) != 0) {
+            throw new BusinessException("Discount value must be zero when discount type is NONE.");
+        }
+    }
+
     private void recalculateTotals(Invoice invoice) {
         BigDecimal gross = invoice.getLineItems().stream()
             .map(InvoiceLineItem::getTotalPrice)
-            .reduce(BigDecimal.ZERO, BigDecimal::add);
+            .reduce(BigDecimal.ZERO, BigDecimal::add)
+            .setScale(2, RoundingMode.HALF_UP);
         invoice.setGrossAmount(gross);
 
-        BigDecimal discount = BigDecimal.ZERO;
-        if ("PCT".equals(invoice.getDiscountType())) {
-            discount = gross.multiply(invoice.getDiscountValue())
-                .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
-        } else if ("FLAT".equals(invoice.getDiscountType())) {
-            discount = invoice.getDiscountValue().min(gross);
+        BigDecimal discount = computeDiscountAmount(gross, invoice.getDiscountType(), invoice.getDiscountValue());
+        invoice.setNetAmount(gross.subtract(discount).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP));
+    }
+
+    private BigDecimal computeDiscountAmount(BigDecimal gross, String type, BigDecimal value) {
+        if (gross == null || gross.compareTo(BigDecimal.ZERO) <= 0 || value == null || value.compareTo(BigDecimal.ZERO) <= 0) {
+            return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
         }
-        invoice.setNetAmount(gross.subtract(discount).max(BigDecimal.ZERO));
+        BigDecimal discount = BigDecimal.ZERO;
+        if ("PCT".equals(type)) {
+            discount = gross.multiply(value).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+        } else if ("FLAT".equals(type)) {
+            discount = value;
+        }
+        return discount.min(gross).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private record ResolvedDiscount(Long codeId, String code, String type, BigDecimal value) {}
+
+    private ResolvedDiscount resolveDiscount(UUID tenantId, Long discountCodeId, String discountCode,
+                                             String rawType, BigDecimal rawValue) {
+        Long resolvedId = discountCodeId;
+        String resolvedCode = discountCode != null && !discountCode.isBlank() ? discountCode.trim() : null;
+        String type = rawType != null && !rawType.isBlank() ? rawType.trim().toUpperCase(Locale.ROOT) : "NONE";
+        BigDecimal value = rawValue != null ? rawValue : BigDecimal.ZERO;
+
+        if (discountCodeId != null && discountCodeRepo != null) {
+            DiscountCode dc = discountCodeRepo.findByIdAndTenantId(discountCodeId, tenantId)
+                    .orElseThrow(() -> new ResourceNotFoundException("DiscountCode", discountCodeId));
+            resolvedId = dc.getId();
+            resolvedCode = dc.getCode();
+            if ("NONE".equals(type)) {
+                type = dc.getDiscountType();
+                value = dc.getDiscountValue() != null ? dc.getDiscountValue() : BigDecimal.ZERO;
+            }
+        }
+        validateDiscount(type, value);
+        if ("NONE".equals(type)) {
+            resolvedId = null;
+            resolvedCode = null;
+            value = BigDecimal.ZERO;
+        }
+        return new ResolvedDiscount(resolvedId, resolvedCode, type, value.setScale(2, RoundingMode.HALF_UP));
+    }
+
+    private BigDecimal applyDiscountToInvoices(UUID tenantId, Long userId,
+                                               List<Invoice> invoices, ResolvedDiscount disc) {
+        BigDecimal totalApplied = BigDecimal.ZERO;
+        BigDecimal remainingFlat = disc.value();
+
+        for (Invoice inv : invoices) {
+            Map<String, Object> oldSnap = snapshotInvoice(inv);
+            BigDecimal invDiscVal;
+            if ("FLAT".equals(disc.type()) && invoices.size() > 1) {
+                BigDecimal gross = inv.getGrossAmount() != null ? inv.getGrossAmount() : BigDecimal.ZERO;
+                invDiscVal = gross.min(remainingFlat).max(BigDecimal.ZERO);
+                remainingFlat = remainingFlat.subtract(invDiscVal);
+            } else {
+                invDiscVal = disc.value();
+            }
+
+            inv.setDiscountCodeId(disc.codeId());
+            inv.setDiscountCode(disc.code());
+            inv.setDiscountType(disc.type());
+            inv.setDiscountValue(invDiscVal.setScale(2, RoundingMode.HALF_UP));
+            recalculateTotals(inv);
+            if (inv.getNetAmount().compareTo(inv.getPaidAmount()) < 0) {
+                throw new BusinessException("Discount on invoice " + inv.getInvoiceNumber()
+                        + " cannot reduce total below payments already applied.");
+            }
+            refreshInvoicePaymentStatus(inv);
+            invoiceRepo.save(inv);
+            recordDiffAudit(tenantId, "INVOICE", inv.getId(), userId, oldSnap, snapshotInvoice(inv));
+
+            BigDecimal gross = inv.getGrossAmount() != null ? inv.getGrossAmount() : BigDecimal.ZERO;
+            BigDecimal net = inv.getNetAmount() != null ? inv.getNetAmount() : BigDecimal.ZERO;
+            totalApplied = totalApplied.add(gross.subtract(net).max(BigDecimal.ZERO));
+        }
+        return totalApplied.setScale(2, RoundingMode.HALF_UP);
     }
 
     private Invoice findInvoiceOrThrow(UUID tenantId, Long id) {
-        return invoiceRepo.findById(id)
-            .filter(i -> i.getTenantId().equals(tenantId))
+        return invoiceRepo.findByIdAndTenantId(id, tenantId)
             .orElseThrow(() -> new ResourceNotFoundException("Invoice", id));
     }
 
@@ -540,8 +849,14 @@ public class BillingServiceImpl implements BillingService {
         r.setInvoiceDate(inv.getInvoiceDate());
         r.setDueDate(inv.getDueDate());
         r.setGrossAmount(inv.getGrossAmount());
+        r.setDiscountCodeId(inv.getDiscountCodeId());
+        r.setDiscountCode(inv.getDiscountCode());
         r.setDiscountType(inv.getDiscountType());
         r.setDiscountValue(inv.getDiscountValue());
+        BigDecimal discAmt = inv.getGrossAmount() != null && inv.getNetAmount() != null
+                ? inv.getGrossAmount().subtract(inv.getNetAmount()).max(BigDecimal.ZERO)
+                : BigDecimal.ZERO;
+        r.setDiscountAmount(discAmt);
         r.setNetAmount(inv.getNetAmount());
         r.setPaidAmount(inv.getPaidAmount());
         r.setBalanceDue(inv.getNetAmount().subtract(inv.getPaidAmount()).max(BigDecimal.ZERO));
