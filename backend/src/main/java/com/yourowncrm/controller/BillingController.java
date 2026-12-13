@@ -50,7 +50,7 @@ public class BillingController {
             @RequestHeader("Authorization") String token,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        LocalDate f = from != null ? from : LocalDate.now().withDayOfMonth(1);
+        LocalDate f = from != null ? from : LocalDate.now().minusDays(30);
         LocalDate t = to   != null ? to   : LocalDate.now();
         return service.getInvoices(tenantId(token), f, t);
     }

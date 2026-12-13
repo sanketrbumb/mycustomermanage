@@ -36,6 +36,7 @@ export class AuthService {
 
   private _user = signal<CurrentUser | null>(null);
   private _token = signal<string | null>(localStorage.getItem("jwt_token"));
+  private loggingOut = false;
 
   readonly currentUser = this._user.asReadonly();
   readonly isLoggedIn = computed(() => !!this._token() && !!this._user());
@@ -66,8 +67,11 @@ export class AuthService {
       `${environment.apiUrl}/auth/login`, { tenantSlug, username, password }
     ).pipe(
       tap(res => {
+        this.loggingOut = false;
         this._token.set(res.accessToken);
         localStorage.setItem("jwt_token", res.accessToken);
+        // A fresh login always starts a new inactivity window.
+        localStorage.setItem("crm_last_activity_at", String(Date.now()));
       }),
       switchMap(() => this.loadMe())
     );
@@ -88,12 +92,33 @@ export class AuthService {
   }
 
   logout() {
+    if (this.loggingOut) return;
+    this.loggingOut = true;
+    const token = this._token();
     this.idle.stop();
+    // Revoke the current token server-side as well as clearing browser state.
+    // The request is initiated before local token removal so the JWT interceptor
+    // can attach it. A failed/expired session still logs out locally.
+    if (token) {
+      this.http.post(`${environment.apiUrl}/auth/logout`, {}).subscribe({
+        error: () => { /* local logout must not depend on network availability */ }
+      });
+    }
     this._token.set(null);
     this._user.set(null);
     localStorage.removeItem("jwt_token");
     localStorage.removeItem("current_user");
-    this.router.navigate(["/login"]);
+    localStorage.removeItem("crm_last_activity_at");
+    this.router.navigate(["/login"]).then(
+      ok => {
+        this.loggingOut = false;
+        if (!ok) window.location.assign("/login");
+      },
+      () => {
+        this.loggingOut = false;
+        window.location.assign("/login");
+      }
+    );
   }
 
   getToken(): string | null { return this._token(); }

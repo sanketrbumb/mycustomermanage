@@ -17,6 +17,7 @@ export class ScheduleStateService {
   selectedLocationId: number | null = null;
   currentDate: Date = new Date();
   view: string = "day";
+  slotMinutes = signal<number>(15);
   initialized = false;
   appointments = signal<Appointment[]>([]);
 }

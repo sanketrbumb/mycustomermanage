@@ -22,8 +22,14 @@ const WEEKDAYS   = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday",
 const DAYS_SHORT = ["Su","Mo","Tu","We","Th","Fr","Sa"];
 const ALL_HOURS  = Array.from({ length: 24 }, (_, i) => i); // 0-23
 const STAFF_COLORS = ["#5b6abf","#b06abf","#bf6a6a","#6abfb0","#8c6abf","#bf936a","#6a8cbf","#bf6a93"];
-const PX_PER_HR  = 80;   // pixels per hour (compact)
-const PX_PER_MIN = PX_PER_HR / 60;
+const SLOT_OPTIONS = [5, 10, 15, 30, 60] as const;
+const SLOT_ROW_HEIGHT: Record<number, number> = {
+  60: 60, // 1 slot/hr  -> 60 px/hr
+  30: 40, // 2 slots/hr -> 80 px/hr
+  15: 28, // 4 slots/hr -> 112 px/hr
+  10: 24, // 6 slots/hr -> 144 px/hr
+  5:  22, // 12 slots/hr -> 264 px/hr
+};
 
 @Component({
   selector: "app-schedule",
@@ -128,6 +134,16 @@ const PX_PER_MIN = PX_PER_HR / 60;
               }
             </select>
           </div>
+          <div style="display:flex;align-items:center;gap:6px;" title="Time slot interval">
+            <span style="font-size:11px;font-weight:700;color:var(--ink-light);text-transform:uppercase;">⏱</span>
+            <select style="font-size:12px;padding:4px 8px;height:30px;border:1.5px solid var(--stone-dark);border-radius:6px;background:#fff;"
+                    [ngModel]="state.slotMinutes()"
+                    (ngModelChange)="onSlotMinutesChange($event)">
+              @for (opt of slotOptions; track opt) {
+                <option [ngValue]="opt">{{ opt }} min</option>
+              }
+            </select>
+          </div>
           <div style="width:1px;height:22px;background:var(--stone-mid);"></div>
           <button class="tb-btn" [class.active]="state.view==='day'" (click)="setView('day')">Day</button>
           <button class="tb-btn" [class.active]="state.view==='week'" (click)="setView('week')">Week</button>
@@ -147,12 +163,17 @@ const PX_PER_MIN = PX_PER_HR / 60;
           <div #dayScroll style="flex:1;overflow:auto;background:var(--stone);">
             <div style="display:flex;min-height:100%;width:100%;">
 
-              <!-- Time gutter — shows full visible hour range -->
-              <div style="width:52px;flex-shrink:0;background:#fff;border-right:1px solid var(--stone-mid);">
+              <!-- Time gutter — shows full visible time range at selected slot resolution -->
+              <div style="width:58px;flex-shrink:0;background:#fff;border-right:1px solid var(--stone-mid);">
                 <div style="height:36px;border-bottom:2px solid var(--stone-mid);background:var(--stone);"></div>
-                @for (h of visibleHours(); track h) {
-                  <div style="height:80px;display:flex;align-items:flex-start;justify-content:flex-end;padding:3px 6px 0 0;font-size:10px;color:var(--ink-light);font-weight:600;border-bottom:1px solid var(--stone-mid);">
-                    {{ formatHour(h) }}
+                @for (slot of timeSlots(); track slot.key) {
+                  <div [style.height.px]="slotHeightPx()"
+                       [style.border-bottom]="slot.isHourEnd ? '1px solid var(--stone-mid)' : '1px dashed rgba(0,0,0,.06)'"
+                       [style.font-size]="slot.isHourStart ? '10px' : '9px'"
+                       [style.font-weight]="slot.isHourStart ? '600' : '400'"
+                       [style.opacity]="slot.isHourStart ? '1' : '0.7'"
+                       style="display:flex;align-items:flex-start;justify-content:flex-end;padding:2px 6px 0 0;color:var(--ink-light);box-sizing:border-box;">
+                    {{ slot.isHourStart ? formatHour(slot.hour) : ':' + (slot.minute < 10 ? '0' + slot.minute : slot.minute) }}
                   </div>
                 }
               </div>
@@ -176,13 +197,12 @@ const PX_PER_MIN = PX_PER_HR / 60;
                              style="position:absolute;left:0;right:0;pointer-events:none;z-index:0;border-left:4px solid;">
                         </div>
                       }
-                      <!-- Hour rows — transparent background so bands show through -->
-                      @for (h of visibleHours(); track h) {
-                        <div style="height:80px;border-bottom:1px solid var(--stone-mid);position:relative;cursor:pointer;background:transparent;z-index:2;"
-                             (dblclick)="openApptModal(r.id, null, h)">
-                          <div style="position:absolute;left:0;right:0;top:20px;border-top:1px dashed rgba(0,0,0,.08);pointer-events:none;"></div>
-                          <div style="position:absolute;left:0;right:0;top:40px;border-top:1px dashed rgba(0,0,0,.15);pointer-events:none;"></div>
-                          <div style="position:absolute;left:0;right:0;top:60px;border-top:1px dashed rgba(0,0,0,.08);pointer-events:none;"></div>
+                      <!-- Time slot rows — transparent background so bands show through -->
+                      @for (slot of timeSlots(); track slot.key) {
+                        <div [style.height.px]="slotHeightPx()"
+                             [style.border-bottom]="slot.isHourEnd ? '1px solid var(--stone-mid)' : slot.isHalfHourEnd ? '1px dashed rgba(0,0,0,.16)' : '1px dashed rgba(0,0,0,.07)'"
+                             style="position:relative;cursor:pointer;background:transparent;z-index:2;box-sizing:border-box;"
+                             (dblclick)="openApptModal(r.id, null, slot.timeStr)">
                         </div>
                       }
                       <!-- Appointments — side-by-side when double-booked -->
@@ -221,12 +241,11 @@ const PX_PER_MIN = PX_PER_HR / 60;
                              style="position:absolute;left:0;right:0;pointer-events:none;z-index:0;border-left:4px solid;">
                         </div>
                       }
-                      @for (h of visibleHours(); track h) {
-                        <div style="height:80px;border-bottom:1px solid var(--stone-mid);position:relative;cursor:pointer;background:transparent;z-index:2;"
-                             (dblclick)="openApptModal(null, s.id, h)">
-                          <div style="position:absolute;left:0;right:0;top:20px;border-top:1px dashed rgba(0,0,0,.08);pointer-events:none;"></div>
-                          <div style="position:absolute;left:0;right:0;top:40px;border-top:1px dashed rgba(0,0,0,.15);pointer-events:none;"></div>
-                          <div style="position:absolute;left:0;right:0;top:60px;border-top:1px dashed rgba(0,0,0,.08);pointer-events:none;"></div>
+                      @for (slot of timeSlots(); track slot.key) {
+                        <div [style.height.px]="slotHeightPx()"
+                             [style.border-bottom]="slot.isHourEnd ? '1px solid var(--stone-mid)' : slot.isHalfHourEnd ? '1px dashed rgba(0,0,0,.16)' : '1px dashed rgba(0,0,0,.07)'"
+                             style="position:relative;cursor:pointer;background:transparent;z-index:2;box-sizing:border-box;"
+                             (dblclick)="openApptModal(null, s.id, slot.timeStr)">
                         </div>
                       }
                       @for (a of apptsByStaff(s.id); track a.id) {
@@ -264,11 +283,16 @@ const PX_PER_MIN = PX_PER_HR / 60;
             @if (weekEntity()) {
               <div style="display:flex;min-height:100%;width:100%;">
                 <!-- Time gutter -->
-                <div style="width:52px;flex-shrink:0;background:#fff;border-right:1px solid var(--stone-mid);">
+                <div style="width:58px;flex-shrink:0;background:#fff;border-right:1px solid var(--stone-mid);">
                   <div style="height:36px;border-bottom:2px solid var(--stone-mid);background:var(--stone);"></div>
-                  @for (h of visibleHours(); track h) {
-                    <div style="height:80px;display:flex;align-items:flex-start;justify-content:flex-end;padding:3px 6px 0 0;font-size:10px;color:var(--ink-light);font-weight:600;border-bottom:1px solid var(--stone-mid);">
-                      {{ formatHour(h) }}
+                  @for (slot of timeSlots(); track slot.key) {
+                    <div [style.height.px]="slotHeightPx()"
+                         [style.border-bottom]="slot.isHourEnd ? '1px solid var(--stone-mid)' : '1px dashed rgba(0,0,0,.06)'"
+                         [style.font-size]="slot.isHourStart ? '10px' : '9px'"
+                         [style.font-weight]="slot.isHourStart ? '600' : '400'"
+                         [style.opacity]="slot.isHourStart ? '1' : '0.7'"
+                         style="display:flex;align-items:flex-start;justify-content:flex-end;padding:2px 6px 0 0;color:var(--ink-light);box-sizing:border-box;">
+                      {{ slot.isHourStart ? formatHour(slot.hour) : ':' + (slot.minute < 10 ? '0' + slot.minute : slot.minute) }}
                     </div>
                   }
                 </div>
@@ -283,12 +307,11 @@ const PX_PER_MIN = PX_PER_HR / 60;
                       <div style="font-family:var(--font-display);font-size:17px;font-weight:600;line-height:1;">{{ day.date.getDate() }}</div>
                     </div>
                     <div style="position:relative;">
-                      @for (h of visibleHours(); track h) {
-                        <div style="height:80px;border-bottom:1px solid var(--stone-mid);position:relative;cursor:pointer;background:#fff;"
-                             (dblclick)="openApptModalWeek(day.dateStr, h)">
-                          <div style="position:absolute;left:0;right:0;top:20px;border-top:1px dashed rgba(0,0,0,.08);pointer-events:none;"></div>
-                          <div style="position:absolute;left:0;right:0;top:40px;border-top:1px dashed rgba(0,0,0,.15);pointer-events:none;"></div>
-                          <div style="position:absolute;left:0;right:0;top:60px;border-top:1px dashed rgba(0,0,0,.08);pointer-events:none;"></div>
+                      @for (slot of timeSlots(); track slot.key) {
+                        <div [style.height.px]="slotHeightPx()"
+                             [style.border-bottom]="slot.isHourEnd ? '1px solid var(--stone-mid)' : slot.isHalfHourEnd ? '1px dashed rgba(0,0,0,.16)' : '1px dashed rgba(0,0,0,.07)'"
+                             style="position:relative;cursor:pointer;background:#fff;box-sizing:border-box;"
+                             (dblclick)="openApptModalWeek(day.dateStr, slot.timeStr)">
                         </div>
                       }
                       @for (a of weekApptsByDay(day.dateStr); track a.id) {
@@ -385,6 +408,33 @@ export class ScheduleComponent implements OnInit, OnDestroy {
   // while initial/filter scroll position starts at the earliest configured Resource Hours
   // start time (or 6:00 AM if none are configured).
   visibleHours = computed(() => ALL_HOURS);
+
+  slotOptions  = SLOT_OPTIONS;
+  slotHeightPx = computed(() => SLOT_ROW_HEIGHT[this.state.slotMinutes()] ?? 80);
+  pxPerHr      = computed(() => (60 / this.state.slotMinutes()) * this.slotHeightPx());
+  pxPerMin     = computed(() => this.pxPerHr() / 60);
+
+  timeSlots = computed(() => {
+    const step = this.state.slotMinutes();
+    const slots: Array<{
+      key: string; hour: number; minute: number;
+      timeStr: string; isHourStart: boolean; isHourEnd: boolean; isHalfHourEnd: boolean;
+    }> = [];
+    for (const h of this.visibleHours()) {
+      for (let m = 0; m < 60; m += step) {
+        slots.push({
+          key:           `${h}:${m}`,
+          hour:          h,
+          minute:        m,
+          timeStr:       `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`,
+          isHourStart:   m === 0,
+          isHourEnd:     m + step === 60,
+          isHalfHourEnd: step < 30 && m + step === 30,
+        });
+      }
+    }
+    return slots;
+  });
 
   targetStartHour = computed(() => {
     const scheds = this.workingHoursMap();
@@ -610,12 +660,30 @@ export class ScheduleComponent implements OnInit, OnDestroy {
 
   private scrollToStartHour() {
     const baseHour = this.visibleHours()[0] ?? 0;
-    const targetTop = Math.max(0, (this.targetStartHour() - baseHour) * PX_PER_HR);
+    const targetTop = Math.max(0, (this.targetStartHour() - baseHour) * this.pxPerHr());
     setTimeout(() => {
       if (this.state.view === "day" && this.dayScroll?.nativeElement) {
         this.dayScroll.nativeElement.scrollTop = targetTop;
       } else if (this.state.view === "week" && this.weekScroll?.nativeElement) {
         this.weekScroll.nativeElement.scrollTop = targetTop;
+      }
+    }, 0);
+  }
+
+  onSlotMinutesChange(mins: number) {
+    const scrollEl = this.state.view === "day"
+      ? this.dayScroll?.nativeElement
+      : this.weekScroll?.nativeElement;
+    const oldPxPerMin = this.pxPerMin();
+    const topMin = scrollEl && oldPxPerMin > 0
+      ? scrollEl.scrollTop / oldPxPerMin
+      : this.targetStartHour() * 60;
+
+    this.state.slotMinutes.set(Number(mins));
+
+    setTimeout(() => {
+      if (scrollEl) {
+        scrollEl.scrollTop = Math.max(0, Math.round(topMin * this.pxPerMin()));
       }
     }, 0);
   }
@@ -789,16 +857,16 @@ export class ScheduleComponent implements OnInit, OnDestroy {
   apptTop(a: Appointment): number {
     if (!a.startTime) return 0;
     const [h,m] = a.startTime.split(":").map(Number);
-    const startHour = this.visibleHours()[0] ?? 7;
-    return (h - startHour) * PX_PER_HR + Math.round(m * PX_PER_MIN);
+    const startHour = this.visibleHours()[0] ?? 0;
+    return Math.round(((h - startHour) * 60 + m) * this.pxPerMin());
   }
-  apptHeight(a: Appointment): number { return Math.max(20, Math.round((a.durationMin??60)*PX_PER_MIN)); }
+  apptHeight(a: Appointment): number { return Math.max(18, Math.round((a.durationMin ?? 60) * this.pxPerMin())); }
   formatHour(h: number): string { return h===0?"12 AM":h<12?`${h} AM`:h===12?"12 PM":`${h-12} PM`; }
   staffColor(id: number): string { return STAFF_COLORS[Math.abs(id*7)%STAFF_COLORS.length]; }
   initials(u: User): string { return ((u.firstName?.[0]??'')+(u.lastName?.[0]??'')).toUpperCase(); }
 
   // ── Modal ─────────────────────────────────────────────────────
-  openApptModal(resourceId?: number|null, staffId?: number|null, hour?: number|null, appt?: Appointment) {
+  openApptModal(resourceId?: number|null, staffId?: number|null, timeStr?: string|null, appt?: Appointment) {
     (document.activeElement as HTMLElement)?.blur();
     this.dialog.open(AppointmentDialogComponent, {
       width: "720px",
@@ -807,7 +875,7 @@ export class ScheduleComponent implements OnInit, OnDestroy {
         resourceId:      resourceId ?? null,
         staffId:         staffId    ?? null,
         defaultDate:     localDateStr(this.state.currentDate),
-        defaultTime:     hour != null ? String(hour).padStart(2,"0")+":00" : undefined,
+        defaultTime:     timeStr ?? undefined,
         activeResources: this.filteredResources(),
         activeStaff:     this.activeStaff(),
         allStaff:        this.state.allUsers(),
@@ -818,7 +886,7 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     }).afterClosed().subscribe(saved => { if (saved) this.loadSchedule(); });
   }
 
-  openApptModalWeek(dateStr: string, hour?: number|null, appt?: Appointment) {
+  openApptModalWeek(dateStr: string, timeStr?: string|null, appt?: Appointment) {
     const entity = this.weekEntity();
     if (!entity && !appt) return;
     (document.activeElement as HTMLElement)?.blur();
@@ -829,7 +897,7 @@ export class ScheduleComponent implements OnInit, OnDestroy {
         resourceId:      entity?.type==="resource" ? entity.id : null,
         staffId:         entity?.type==="staff"    ? entity.id : null,
         defaultDate:     dateStr,
-        defaultTime:     hour != null ? String(hour).padStart(2,"0")+":00" : undefined,
+        defaultTime:     timeStr ?? undefined,
         activeResources: this.filteredResources(),
         activeStaff:     this.activeStaff(),
         allStaff:        this.state.allUsers(),
@@ -847,12 +915,12 @@ export class ScheduleComponent implements OnInit, OnDestroy {
   }
 
   bandTop(startHour: number): number {
-    const base = this.visibleHours()[0] ?? 7;
-    return (startHour - base) * PX_PER_HR;
+    const base = this.visibleHours()[0] ?? 0;
+    return (startHour - base) * this.pxPerHr();
   }
 
   bandHeight(startHour: number, endHour: number): number {
-    return (endHour - startHour) * PX_PER_HR;
+    return (endHour - startHour) * this.pxPerHr();
   }
 
   closeCtx() { this.ctxMenu.set({visible:false,x:0,y:0}); }

@@ -37,6 +37,34 @@ export class BillingService {
     return this.http.post<any>(`${this.base}/payments`, req);
   }
 
+  // ── Stripe Connect / customer payments ──────────────────────────────
+  getStripeConnectStatus(): Observable<any> {
+    return this.http.get<any>(`${this.base}/stripe/connect/status`);
+  }
+  updateStripeSettings(enabled: boolean): Observable<any> {
+    return this.http.put<any>(`${this.base}/stripe/connect/settings`, { enabled });
+  }
+  getStripeActivity(): Observable<any[]> {
+    return this.http.get<any[]>(`${this.base}/stripe/connect/activity`);
+  }
+  saveStripeCredentials(credentials: { publishableKey: string; secretKey: string; webhookSecret: string }): Observable<any> {
+    return this.http.post<any>(`${this.base}/stripe/connect/credentials`, credentials);
+  }
+  getStripeTerminalReaders(): Observable<any[]> {
+    return this.http.get<any[]>(`${this.base}/stripe/terminal/readers`);
+  }
+  createStripeOnlineIntent(reqOrInvoiceId: number | any): Observable<any> {
+    const body = typeof reqOrInvoiceId === "number" ? { invoiceId: reqOrInvoiceId } : reqOrInvoiceId;
+    return this.http.post<any>(`${this.base}/stripe/payments/online-intent`, body);
+  }
+  startStripeTerminalPayment(reqOrInvoiceId: number | any, readerId?: string): Observable<any> {
+    const body = typeof reqOrInvoiceId === "number" ? { invoiceId: reqOrInvoiceId, readerId } : reqOrInvoiceId;
+    return this.http.post<any>(`${this.base}/stripe/payments/terminal`, body);
+  }
+  verifyStripePayment(paymentIntentId: string): Observable<any> {
+    return this.http.post<any>(`${this.base}/stripe/payments/verify`, { paymentIntentId });
+  }
+
   // ── Reports ──────────────────────────────────────────────────
   getDailyReport(date: string): Observable<ReportSummary> {
     return this.http.get<ReportSummary>(`${this.base}/reports/daily`,

@@ -14,7 +14,7 @@ public class Payment {
     @Column(name="tenant_id", nullable=false) private UUID tenantId;
     @Column(name="payment_number", nullable=false, length=30) private String paymentNumber;
     @ManyToOne(fetch=FetchType.LAZY) @JoinColumn(name="customer_id", nullable=false) private Customer customer;
-    @Enumerated(EnumType.STRING) @Column(nullable=false, columnDefinition="VARCHAR(10)") private PaymentMethod method = PaymentMethod.CARD;
+    @Enumerated(EnumType.STRING) @Column(nullable=false, columnDefinition="VARCHAR(30)") private PaymentMethod method = PaymentMethod.CARD;
     @Column(precision=10, scale=2, nullable=false) private BigDecimal amount;
     @Column(name="payment_date", nullable=false) private LocalDate paymentDate = LocalDate.now();
     @Column(name="discount_code_id") private Long discountCodeId;
@@ -23,6 +23,8 @@ public class Payment {
     @Column(name="discount_value", precision=10, scale=2) private BigDecimal discountValue = BigDecimal.ZERO;
     @Column(name="discount_amount", precision=10, scale=2) private BigDecimal discountAmount = BigDecimal.ZERO;
     @Column(length=100) private String reference;
+    @Column(length=30) private String processor;
+    @Column(name="processor_payment_intent_id", length=100) private String processorPaymentIntentId;
     @Column(columnDefinition="TEXT") private String notes;
     @ManyToOne(fetch=FetchType.LAZY) @JoinColumn(name="created_by") private User createdBy;
     @Column(name="created_at") private Instant createdAt = Instant.now();
@@ -55,6 +57,10 @@ public class Payment {
     public void setDiscountValue(BigDecimal v) { this.discountValue=v; }
     public BigDecimal getDiscountAmount() { return discountAmount; }
     public void setDiscountAmount(BigDecimal v) { this.discountAmount=v; }
+    public String getProcessor() { return processor; }
+    public void setProcessor(String v) { this.processor = v; }
+    public String getProcessorPaymentIntentId() { return processorPaymentIntentId; }
+    public void setProcessorPaymentIntentId(String v) { this.processorPaymentIntentId = v; }
     public String getReference() { return reference; }
     public void setReference(String v) { this.reference=v; }
     public String getNotes() { return notes; }

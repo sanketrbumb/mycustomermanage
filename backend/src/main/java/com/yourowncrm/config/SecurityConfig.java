@@ -50,6 +50,8 @@ public class SecurityConfig {
                 .requestMatchers("/api/auth/refresh").permitAll()
                 .requestMatchers("/api/public/**").permitAll()   // signup + slug check
                 .requestMatchers("/api/billing/webhook").permitAll() // verified by gateway signature
+                .requestMatchers("/api/stripe/webhook/**").permitAll() // verified by tenant-specific Stripe webhook signature
+                .requestMatchers("/api/stripe/connect/webhook").permitAll() // legacy Connect endpoint
                 .requestMatchers("/actuator/health").permitAll()
                 // ── Everything else — including /api/auth/me — requires JWT ───
                 .anyRequest().authenticated()

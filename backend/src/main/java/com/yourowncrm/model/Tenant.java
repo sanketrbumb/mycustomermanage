@@ -54,6 +54,23 @@ public class Tenant {
     @Column(name = "current_period_end")
     private LocalDate currentPeriodEnd;
 
+    // Stripe Connect account for this tenant's own customer payments.
+    // Deliberately separate from vendorCustomerId/vendorSubscriptionId (platform billing).
+    @Column(name = "stripe_account_id", length = 100)
+    private String stripeAccountId;
+
+    @Column(name = "stripe_charges_enabled", nullable = false)
+    private boolean stripeChargesEnabled = false;
+
+    @Column(name = "stripe_payouts_enabled", nullable = false)
+    private boolean stripePayoutsEnabled = false;
+
+    @Column(name = "stripe_details_submitted", nullable = false)
+    private boolean stripeDetailsSubmitted = false;
+
+    @Column(name = "stripe_enabled", nullable = false)
+    private boolean stripeEnabled = false;
+
     public Tenant() {}
 
     // ── Core getters / setters ────────────────────────────────────────────────
@@ -98,6 +115,17 @@ public class Tenant {
 
     public LocalDate getCurrentPeriodEnd()              { return currentPeriodEnd; }
     public void      setCurrentPeriodEnd(LocalDate v)   { this.currentPeriodEnd = v; }
+
+    public String getStripeAccountId() { return stripeAccountId; }
+    public void setStripeAccountId(String v) { this.stripeAccountId = v; }
+    public boolean isStripeChargesEnabled() { return stripeChargesEnabled; }
+    public void setStripeChargesEnabled(boolean v) { this.stripeChargesEnabled = v; }
+    public boolean isStripePayoutsEnabled() { return stripePayoutsEnabled; }
+    public void setStripePayoutsEnabled(boolean v) { this.stripePayoutsEnabled = v; }
+    public boolean isStripeDetailsSubmitted() { return stripeDetailsSubmitted; }
+    public void setStripeDetailsSubmitted(boolean v) { this.stripeDetailsSubmitted = v; }
+    public boolean isStripeEnabled() { return stripeEnabled; }
+    public void setStripeEnabled(boolean v) { this.stripeEnabled = v; }
 
     // ── Password Policy settings ─────────────────────────────────────────────
     @Column(name = "min_password_length", nullable = false)

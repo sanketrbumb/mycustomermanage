@@ -12,7 +12,8 @@ import java.util.Map;
  * To switch vendors: change GATEWAY_PROVIDER in your .env file.
  * To add a new vendor: implement this interface + register in GatewayFactory.
  *
- * All amounts are in the smallest currency unit (e.g. cents for USD).
+ * All amounts are expressed in major currency units (e.g. 12.34 USD).
+ * Adapters convert to provider minor units when making API requests.
  * All IDs are strings because different vendors use different ID formats.
  */
 public interface PaymentGatewayService {

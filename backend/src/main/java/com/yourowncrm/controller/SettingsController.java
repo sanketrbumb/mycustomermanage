@@ -56,6 +56,17 @@ public class SettingsController {
         if (req.containsKey("maxFailedLogins")) {
             tenant.setMaxFailedLogins(((Number) req.get("maxFailedLogins")).intValue());
         }
+        if (req.containsKey("idleTimeoutMinutes")) {
+            Object value = req.get("idleTimeoutMinutes");
+            if (!(value instanceof Number)) {
+                throw new IllegalArgumentException("idleTimeoutMinutes must be a number");
+            }
+            int minutes = ((Number) value).intValue();
+            if (minutes < 1 || minutes > 1440) {
+                throw new IllegalArgumentException("Idle timeout must be between 1 and 1440 minutes");
+            }
+            tenant.setIdleTimeoutMinutes(minutes);
+        }
 
         tenantRepo.save(tenant);
 

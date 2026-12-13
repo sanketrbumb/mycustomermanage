@@ -3,6 +3,7 @@ package com.yourowncrm.controller;
 import com.yourowncrm.model.Tenant;
 import com.yourowncrm.model.User;
 import com.yourowncrm.repository.TenantRepository;
+import com.yourowncrm.repository.UserSessionRepository;
 import com.yourowncrm.repository.UserRepository;
 import com.yourowncrm.security.Permission;
 import com.yourowncrm.security.RolePermissionMap;
@@ -45,14 +46,17 @@ public class AuthMeController {
     private final JwtTokenProvider  jwt;
     private final PermissionService permissionService;
     private final TenantRepository  tenantRepo;
+    private final UserSessionRepository userSessionRepo;
 
     @Autowired
     public AuthMeController(UserRepository userRepo, JwtTokenProvider jwt,
-                            PermissionService permissionService, TenantRepository tenantRepo) {
+                            PermissionService permissionService, TenantRepository tenantRepo,
+                            UserSessionRepository userSessionRepo) {
         this.userRepo = userRepo;
         this.jwt      = jwt;
         this.permissionService = permissionService;
         this.tenantRepo = tenantRepo;
+        this.userSessionRepo = userSessionRepo;
     }
 
     @GetMapping("/me")
@@ -80,5 +84,11 @@ public class AuthMeController {
         out.put("practiceName",       tenant.getName());
         out.put("idleTimeoutMinutes", tenant.getIdleTimeoutMinutes());
         return out;
+    }
+
+    /** Refreshes the server-side idle clock only when the browser reports real user activity. */
+    @PostMapping("/activity")
+    public void activity(@RequestHeader("Authorization") String token) {
+        userSessionRepo.touch(jwt.getTokenId(token.substring(7)), java.time.Instant.now());
     }
 }

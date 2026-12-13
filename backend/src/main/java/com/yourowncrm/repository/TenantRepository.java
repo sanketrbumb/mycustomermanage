@@ -23,4 +23,6 @@ public interface TenantRepository extends JpaRepository<Tenant, UUID> {
      * Indexed via V8 migration: idx_tenant_vendor_customer
      */
     Optional<Tenant> findByVendorCustomerId(String vendorCustomerId);
+
+    Optional<Tenant> findByStripeAccountId(String stripeAccountId);
 }

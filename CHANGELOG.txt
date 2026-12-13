@@ -352,6 +352,145 @@ Project: Your Own CRM (c:\Git\yourowncrm-git-ready\yourowncrm)
      saves the changes and calls `backToList()`, closing the Invoice screen
      and returning to the refreshed Invoices list.
 
+17. CONFIGURABLE SCHEDULE TIME SLOT RESOLUTION
+   - Added `slotMinutes` signal (`5`, `10`, `15`, `30`, `60` min; default `15`)
+     to `ScheduleStateService` so selected resolution persists across navigation.
+   - Updated `ScheduleComponent` (`schedule.component.ts`):
+     * Added toolbar time slot dropdown (`5 min`, `10 min`, `15 min`, `30 min`,
+       `60 min`), defaulting to `15 min`.
+     * Replaced fixed 1-hour rows with dynamic `timeSlots` in both Day and Week
+       views (e.g. `5 min` splits each hour into 12 clickable rows with `:05`,
+       `:10`, etc. sub-hour gutter labels; `60 min` renders one clean `60px`
+       single-hour slot with no internal sub-hour dashed lines).
+     * Scaled pixel math (`slotHeightPx`, `pxPerHr`, `pxPerMin`) across
+       appointment blocks, location bands, and scroll positioning so changing the
+       slot interval keeps the current time-of-day scroll position in view and
+       double-clicking any sub-hour slot opens the Appointment Dialog pre-filled
+       with that exact `HH:mm` time.
+
+18. FIX IDLE LOGOUT BLANK SCREEN & CLEAR SESSIONS ON SERVER STARTUP
+   - Updated `IdleService` (`idle.service.ts`):
+     * Checked for elapsed inactivity timeout inside `visibilityHandler` before
+       calling `onActivity()` so returning to an expired tab logs out cleanly.
+     * Wrapped cross-tab `storageHandler` logout callback inside `zone.run(...)`
+       so `/login` navigation runs inside Angular's `NgZone`.
+   - Updated `AuthService` (`auth.service.ts`):
+     * Added a `loggingOut` re-entrancy guard in `logout()` (reset on `login()`
+       and navigation completion) so concurrent `401` responses cannot cancel
+       or race lazy-loaded `/login` navigation, with `window.location.assign('/login')`
+       fallback if route navigation fails.
+   - Updated `YourOwnCrmApplication` (`YourOwnCrmApplication.java`):
+     * Cleared `user_sessions` on `ApplicationReadyEvent` (controlled by
+       `app.session.clear-on-startup`, default `true`) so server restarts
+       invalidate prior sessions and prompt users to log in again.
+   - Aligned `TenantIsolationServiceTest`
+     (`reminderScheduler_manualTriggerOnlyQueriesCallingTenant`) with the
+     updated `ReminderSchedulerService`; verified with
+     `mvn -f backend/pom.xml -o clean test`: 27 tests run, 0 failures,
+     0 errors, 0 skipped (BUILD SUCCESS).
+
+19. DEFAULT STRIPE SETTING FALSE & PERSIST TOGGLE IN `tenant_stripe_settings`
+   - Added Flyway migration `V35__tenant_stripe_settings_enabled_flag.sql`:
+     * Added `stripe_enabled BOOLEAN NOT NULL DEFAULT FALSE` to
+       `tenant_stripe_settings`, allowed nullable credential columns so an
+       enablement row can be saved before credentials are entered, backfilled
+       existing rows from `tenants.stripe_enabled`, and reset `tenants.stripe_enabled`
+       to `FALSE` when no `tenant_stripe_settings` row exists.
+   - Updated `TenantStripeSettings` (`TenantStripeSettings.java`) and
+     `TenantStripeSettingsService` (`TenantStripeSettingsService.java`):
+     * `status()` returns `enabled = false` by default whenever no row exists
+       in `tenant_stripe_settings`, and checks non-null encrypted keys for
+       `configured`.
+     * `setEnabled()` inserts a new `tenant_stripe_settings` row when none
+       exists or updates the existing row's `stripe_enabled` to `true`/`false`
+       based on the UI input (keeping `tenants.stripe_enabled` synced).
+     * `credentials()` continues to require saved, authenticated Stripe keys
+       before processing payments.
+   - Updated `SettingsComponent` (`settings.component.ts`): removed `[disabled]`
+     on the **Enable Stripe payments** checkbox so users can check/uncheck and
+     save the toggle regardless of credential state.
+   - Added unit test `tenantStripeSettings_defaultsDisabledInsertsOnSaveAndTogglesExisting`
+     in `TenantIsolationServiceTest`; verified with
+     `mvn -f backend/pom.xml -o clean test`: 28 tests run, 0 failures,
+     0 errors, 0 skipped (BUILD SUCCESS).
+
+20. STRIPE ONLINE & STRIPE TERMINAL IN PAYMENTS -> ADD PAYMENT
+   - Added Flyway migration `V36__stripe_payment_methods.sql` extending the
+     PostgreSQL `payment_method` enum with `STRIPE_ONLINE` and `STRIPE_TERMINAL`,
+     updated `PaymentMethod` enum and `Payment.java`, and added
+     `findByTenantIdAndProcessorPaymentIntentId` to `PaymentRepository`.
+   - Updated `PaymentRequest` (`@JsonIgnore stripeVerified`) and
+     `BillingServiceImpl.postPayment()` so `STRIPE_ONLINE` / `STRIPE_TERMINAL`
+     payments cannot be marked paid manually via `POST /api/payments` unless
+     verified directly with Stripe.
+   - Updated `StripeConnectService`, `StripeConnectController`, and
+     `StripeConnectWebhookController`:
+     * Added `GET /api/stripe/terminal/readers` to list registered Stripe Terminal
+       readers for the business.
+     * Extended `POST /api/stripe/payments/online-intent` and
+       `POST /api/stripe/payments/terminal` to support single or multiple selected
+       invoices, custom/discounted amounts, and metadata preservation.
+     * Added `POST /api/stripe/payments/verify` (`verifyAndRecordPayment` /
+       `recordSucceededIntent`) to retrieve and verify the actual `PaymentIntent`
+       status with Stripe, recording the CRM payment (with `pi_...` transaction
+       ID as `reference`) and updating invoice balances only when `succeeded`.
+   - Updated `BillingService` (`billing.service.ts`) and `PaymentFormComponent`
+     (`payment-form.component.ts`):
+     * Separated `Credit/Debit Card (External)` (`CARD`), `Stripe – Online`
+       (`STRIPE_ONLINE`), and `Stripe – Terminal` (`STRIPE_TERMINAL`) alongside
+       `Cash`, `Check`, `Online / ACH`, and `Other`, conditionally enabling
+       `Stripe – Online` and `Stripe – Terminal` only when Stripe Payments is
+       turned On for the tenant in Settings → Payment Settings.
+     * Integrated Stripe.js `PaymentElement` card entry + verification for
+       `Stripe – Online` and live Terminal reader selection + status polling +
+       verification for `Stripe – Terminal`, hiding manual reference editing and
+       blocking manual completion of failed/incomplete transactions.
+   - Added unit tests `postPayment_rejectsUnverifiedStripeOnlineAndTerminalMethods`
+     and `stripeConnect_recordSucceededIntentSetsTransactionRefAndIdempotent` in
+     `TenantIsolationServiceTest`; verified with
+     `mvn -f backend/pom.xml -o clean test`: 30 tests run, 0 failures,
+     0 errors, 0 skipped (BUILD SUCCESS) and `ng build --configuration=development`
+     completed cleanly.
+
+21. STRIPE ONLINE & TERMINAL IN APPOINTMENT -> COLLECT PAYMENT
+   - Extended `StripeConnectService` (`StripeConnectService.java`) and
+     `StripeConnectController` (`StripeConnectController.java`) to accept
+     `appointmentId` when creating `PaymentIntent`s (`online-intent` /
+     `terminal`) and recording verified payments (`recordSucceededIntent`),
+     supporting appointments both with and without an existing `invoiceId`.
+   - Updated `QuickPayDialogComponent` (`appointment-dialog.component.ts`):
+     * Added `Credit / Debit Card (External)`, conditional `Stripe – Online`, and
+       conditional `Stripe – Terminal` (shown only when Stripe Payments is turned
+       On for the tenant in Settings → Payment Settings).
+     * Integrated Stripe.js `PaymentElement` card entry + verification for
+       `Stripe – Online` and live Terminal reader selection + verification polling
+       for `Stripe – Terminal`, keeping reference auto-populated with the
+       verified `pi_...` ID and blocking manual saving of failed Stripe payments.
+   - Added unit test `stripeConnect_recordSucceededAppointmentIntentWithoutInvoice`
+     in `TenantIsolationServiceTest`; verified with
+     `mvn -f backend/pom.xml -o clean test`: 31 tests run, 0 failures,
+     0 errors, 0 skipped (BUILD SUCCESS) and `ng build --configuration=development`
+     completed cleanly.
+
+22. INVOICES 30-DAY DEFAULT & SEARCH, PAYMENTS AMOUNT ALIGNMENT & 40/60 COLLECT PAYMENT REVAMP
+   - Fixed Invoices list empty-by-default issue (`BillingController.java` and
+     `invoice-list.component.ts`):
+     * Changed default date range on both frontend and backend from the 1st of
+       the current month / blank inputs to the last 30 days (`Today - 30 days`
+       through `Today`), normalized `YYYY-MM-DD` date comparison in `filtered()`,
+       and added an explicit **🔍 Search** button that triggers the backend query
+       (`GET /api/invoices?from=...&to=...`).
+   - Right-aligned the **Amount** column header and cells in **Billing → Payments**
+     (`payment-form.component.ts`).
+   - Revamped **Appointment → Collect Payment** (`QuickPayDialogComponent` in
+     `appointment-dialog.component.ts`) into a compact `920px` **40% / 60% split**:
+     * Left (40%): Postal-envelope-style patient window (Name, DOB, Address)
+       followed by a compact **Charges** tab displaying visit & additional charges.
+     * Right (60%): Compact payment summary & form showing Total Charges,
+       Discount, Payment Type, Paid, and Final Outstanding Amount.
+   - Verified with `mvn -f backend/pom.xml -o clean test`: 31 tests run,
+     0 failures, 0 errors, 0 skipped (BUILD SUCCESS).
+
 
 
 

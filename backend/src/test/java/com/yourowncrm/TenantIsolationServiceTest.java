@@ -73,6 +73,11 @@ class TenantIsolationServiceTest {
     @Mock private EmailService               emailService;
     @InjectMocks private ReminderSchedulerService reminderSchedulerService;
 
+    @Mock private TenantStripeSettingsRepository stripeSettingsRepo;
+    @Mock private com.yourowncrm.service.impl.GoogleCloudKmsService kmsService;
+    @Mock private org.springframework.core.env.Environment springEnv;
+    @InjectMocks private TenantStripeSettingsService tenantStripeSettingsService;
+
     @AfterEach
     void clearSecurityContext() {
         SecurityContextHolder.clearContext();
@@ -551,11 +556,151 @@ class TenantIsolationServiceTest {
 
     @Test
     void reminderScheduler_manualTriggerOnlyQueriesCallingTenant() {
+        Tenant tenant = new Tenant();
+        tenant.setId(TENANT_A);
+        when(tenantRepo.findById(TENANT_A)).thenReturn(Optional.of(tenant));
         when(reminderTemplateRepo.findByTenantId(TENANT_A)).thenReturn(List.of());
         int sent = reminderSchedulerService.checkAndSendRemindersForTenant(TENANT_A);
         assertEquals(0, sent);
         verify(reminderTemplateRepo).findByTenantId(TENANT_A);
         verify(reminderTemplateRepo, never()).findAll();
+    }
+
+    @Test
+    void tenantStripeSettings_defaultsDisabledInsertsOnSaveAndTogglesExisting() {
+        Tenant tenant = new Tenant();
+        tenant.setId(TENANT_A);
+        tenant.setStripeEnabled(true); // stale flag on tenants when no row exists in tenant_stripe_settings
+
+        final TenantStripeSettings[] stored = new TenantStripeSettings[1];
+        when(tenantRepo.findById(TENANT_A)).thenReturn(Optional.of(tenant));
+        when(tenantRepo.save(any(Tenant.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(stripeSettingsRepo.findById(TENANT_A)).thenAnswer(inv -> Optional.ofNullable(stored[0]));
+        when(stripeSettingsRepo.save(any(TenantStripeSettings.class))).thenAnswer(inv -> {
+            stored[0] = inv.getArgument(0);
+            return stored[0];
+        });
+
+        // No row in tenant_stripe_settings -> enabled is false by default
+        Map<String, Object> initial = tenantStripeSettingsService.status(TENANT_A);
+        assertEquals(false, initial.get("enabled"));
+        assertEquals(false, initial.get("configured"));
+
+        // Checking box and saving inserts an entry with stripe_enabled = true
+        Map<String, Object> enabledResp = tenantStripeSettingsService.setEnabled(TENANT_A, 1L, true);
+        assertEquals(true, enabledResp.get("enabled"));
+        assertEquals(false, enabledResp.get("configured"));
+        assertNotNull(stored[0]);
+        assertTrue(stored[0].isStripeEnabled());
+
+        // Unchecking box updates existing entry to stripe_enabled = false
+        Map<String, Object> disabledResp = tenantStripeSettingsService.setEnabled(TENANT_A, 1L, false);
+        assertEquals(false, disabledResp.get("enabled"));
+        assertFalse(stored[0].isStripeEnabled());
+    }
+
+    @Test
+    void postPayment_rejectsUnverifiedStripeOnlineAndTerminalMethods() {
+        PaymentRequest onlineReq = new PaymentRequest();
+        onlineReq.setCustomerId(10L);
+        onlineReq.setMethod(PaymentMethod.STRIPE_ONLINE);
+        onlineReq.setAmount(new java.math.BigDecimal("50.00"));
+        assertThrows(BusinessException.class, () -> billingService.postPayment(TENANT_A, onlineReq, 1L));
+
+        PaymentRequest terminalReq = new PaymentRequest();
+        terminalReq.setCustomerId(10L);
+        terminalReq.setMethod(PaymentMethod.STRIPE_TERMINAL);
+        terminalReq.setAmount(new java.math.BigDecimal("50.00"));
+        assertThrows(BusinessException.class, () -> billingService.postPayment(TENANT_A, terminalReq, 1L));
+        verify(paymentRepo, never()).save(any());
+    }
+
+    @Test
+    void stripeConnect_recordSucceededIntentSetsTransactionRefAndIdempotent() {
+        Customer cust = new Customer();
+        cust.setId(10L);
+        cust.setTenantId(TENANT_A);
+        Invoice inv = new Invoice();
+        inv.setId(100L);
+        inv.setTenantId(TENANT_A);
+        inv.setCustomer(cust);
+
+        com.stripe.model.PaymentIntent pi = new com.stripe.model.PaymentIntent();
+        pi.setId("pi_test_123456");
+        pi.setAmount(12500L);
+        pi.setAmountReceived(12500L);
+        pi.setCurrency("usd");
+        pi.setMetadata(Map.of(
+                "tenantId", TENANT_A.toString(),
+                "customerId", "10",
+                "invoiceIds", "100",
+                "paymentMethod", "STRIPE_TERMINAL"
+        ));
+
+        com.yourowncrm.service.BillingService mockBilling = mock(com.yourowncrm.service.BillingService.class);
+        com.yourowncrm.service.payment.StripeConnectService svc = new com.yourowncrm.service.payment.StripeConnectService(
+                tenantRepo, invoiceRepo, appointmentRepo, paymentRepo, tenantStripeSettingsService, mockBilling);
+
+        when(paymentRepo.findByTenantIdAndProcessorPaymentIntentId(TENANT_A, "pi_test_123456")).thenReturn(Optional.empty());
+        when(paymentRepo.findByTenantIdAndReference(TENANT_A, "pi_test_123456"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(new Payment()));
+        when(invoiceRepo.findByIdAndTenantIdForUpdate(100L, TENANT_A)).thenReturn(Optional.of(inv));
+        when(paymentRepo.save(any(Payment.class))).thenAnswer(i -> i.getArgument(0));
+
+        Payment recorded = svc.recordSucceededIntent(TENANT_A, 7L, pi);
+        assertEquals("STRIPE_DIRECT", recorded.getProcessor());
+        assertEquals("pi_test_123456", recorded.getProcessorPaymentIntentId());
+        verify(mockBilling).postPayment(eq(TENANT_A), argThat(r ->
+                r.isStripeVerified()
+                && r.getMethod() == PaymentMethod.STRIPE_TERMINAL
+                && "pi_test_123456".equals(r.getReference())
+                && new java.math.BigDecimal("125.00").compareTo(r.getAmount()) == 0
+        ), eq(7L));
+    }
+
+    @Test
+    void stripeConnect_recordSucceededAppointmentIntentWithoutInvoice() {
+        Customer cust = new Customer();
+        cust.setId(10L);
+        cust.setTenantId(TENANT_A);
+        Appointment appt = new Appointment();
+        appt.setId(500L);
+        appt.setTenantId(TENANT_A);
+        appt.setCustomer(cust);
+
+        com.stripe.model.PaymentIntent pi = new com.stripe.model.PaymentIntent();
+        pi.setId("pi_appt_789");
+        pi.setAmount(8000L);
+        pi.setAmountReceived(8000L);
+        pi.setCurrency("usd");
+        pi.setMetadata(Map.of(
+                "tenantId", TENANT_A.toString(),
+                "customerId", "10",
+                "appointmentId", "500",
+                "paymentMethod", "STRIPE_ONLINE"
+        ));
+
+        com.yourowncrm.service.BillingService mockBilling = mock(com.yourowncrm.service.BillingService.class);
+        com.yourowncrm.service.payment.StripeConnectService svc = new com.yourowncrm.service.payment.StripeConnectService(
+                tenantRepo, invoiceRepo, appointmentRepo, paymentRepo, tenantStripeSettingsService, mockBilling);
+
+        when(paymentRepo.findByTenantIdAndProcessorPaymentIntentId(TENANT_A, "pi_appt_789")).thenReturn(Optional.empty());
+        when(paymentRepo.findByTenantIdAndReference(TENANT_A, "pi_appt_789"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(new Payment()));
+        when(appointmentRepo.findByIdAndTenantId(500L, TENANT_A)).thenReturn(Optional.of(appt));
+        when(paymentRepo.save(any(Payment.class))).thenAnswer(i -> i.getArgument(0));
+
+        Payment recorded = svc.recordSucceededIntent(TENANT_A, 7L, pi);
+        assertEquals("pi_appt_789", recorded.getProcessorPaymentIntentId());
+        verify(mockBilling).postPayment(eq(TENANT_A), argThat(r ->
+                r.isStripeVerified()
+                && Long.valueOf(500L).equals(r.getAppointmentId())
+                && r.getInvoiceIds().isEmpty()
+                && r.getMethod() == PaymentMethod.STRIPE_ONLINE
+                && "pi_appt_789".equals(r.getReference())
+        ), eq(7L));
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────

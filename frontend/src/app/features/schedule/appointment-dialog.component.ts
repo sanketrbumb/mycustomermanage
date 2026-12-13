@@ -1,4 +1,4 @@
-import { Component, OnInit, Inject, signal } from "@angular/core";
+import { Component, OnInit, OnDestroy, Inject, signal } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule, ReactiveFormsModule, FormBuilder, Validators, FormControl } from "@angular/forms";
 import { MatDialogRef, MAT_DIALOG_DATA, MatDialogModule, MatDialog } from "@angular/material/dialog";
@@ -8,6 +8,7 @@ import { debounceTime, distinctUntilChanged, switchMap, of, forkJoin } from "rxj
 import { catchError } from "rxjs/operators";
 import { AppointmentService } from "../../core/services/appointment.service";
 import { AdminService } from "../../core/services/admin.service";
+import { BillingService } from "../../core/services/billing.service";
 import { Resource, User, VisitType, VisitStatus, Customer, Location, ChargeCode, DiscountCode } from "../../shared/models/admin.model";
 import { Appointment } from "../../shared/models/appointment.model";
 import { localDateStr } from "../../shared/utils/date.utils";
@@ -254,22 +255,22 @@ import { ChargeCodePickerDialogComponent } from "../../shared/components/charge-
 })
 export class AppointmentDialogComponent implements OnInit {
   form = this.fb.group({
-    resourceKey:   [""],
-    staffId:       [null as number | null],
-    customerId:    [null as number | null, Validators.required],
-    apptDate:      ["", Validators.required],
-    startTime:     ["09:00", Validators.required],
-    endTime:       ["10:00", Validators.required],
-    visitTypeId:   [null as number | null, Validators.required],
+    resourceKey: [""],
+    staffId: [null as number | null],
+    customerId: [null as number | null, Validators.required],
+    apptDate: ["", Validators.required],
+    startTime: ["09:00", Validators.required],
+    endTime: ["10:00", Validators.required],
+    visitTypeId: [null as number | null, Validators.required],
     visitStatusId: [null as number | null, Validators.required],
-    durationMin:   [60],
-    chargeAmount:  [0],
-    notes:         [""],
+    durationMin: [60],
+    chargeAmount: [0],
+    notes: [""],
   });
 
   // Customer autocomplete — uses debounce for speed
-  customerSearch   = new FormControl("");
-  customerResults  = signal<Customer[]>([]);
+  customerSearch = new FormControl("");
+  customerResults = signal<Customer[]>([]);
   selectedCustomer = signal<Customer | null>(null);
   headerCustomer = signal<Customer | null>(null); // full record incl. DOB, for the header display only
   showCustomerDrop = signal(false);
@@ -277,7 +278,7 @@ export class AppointmentDialogComponent implements OnInit {
   // Location search
   locationSearch = new FormControl("");
   locationResults = signal<Location[]>([]);
-  showLocDrop    = signal(false);
+  showLocDrop = signal(false);
   selectedLocationId: number | null = null;
   locationManuallySet = false; // becomes true once user manually picks/clears a location
   selectedLocationName = signal("");
@@ -297,8 +298,8 @@ export class AppointmentDialogComponent implements OnInit {
   selectedStatusName = signal("");
   allVisitStatuses: VisitStatus[] = [];
 
-  saving    = signal(false);
-  checking  = signal(false);
+  saving = signal(false);
+  checking = signal(false);
   paidAmount = signal<number | null>(null); // tracks whether payment was collected this session
   private pendingPayload: any = null;  // stored when user sees warning and hits "Book Anyway"
 
@@ -313,7 +314,7 @@ export class AppointmentDialogComponent implements OnInit {
     private fb: FormBuilder,
     private snack: MatSnackBar,
     private http: HttpClient
-  ) {}
+  ) { }
 
   ngOnInit() {
     this.loadLookups();
@@ -328,7 +329,7 @@ export class AppointmentDialogComponent implements OnInit {
     }).subscribe(({ locations, visitTypes, statuses }) => {
       this._allLocations = locations;
       this.locationResults.set(locations);
-      this.allVisitTypes   = visitTypes;
+      this.allVisitTypes = visitTypes;
       this.allVisitStatuses = statuses;
       this.visitTypeResults.set(visitTypes);
       this.visitStatusResults.set(statuses);
@@ -358,7 +359,7 @@ export class AppointmentDialogComponent implements OnInit {
         return;
       }
       this.locationResults.set(
-        locs.filter((l: Location) => l.name.toLowerCase().includes((q||"").toLowerCase()))
+        locs.filter((l: Location) => l.name.toLowerCase().includes((q || "").toLowerCase()))
       );
       this.showLocDrop.set(true);
     });
@@ -367,7 +368,7 @@ export class AppointmentDialogComponent implements OnInit {
     this.visitTypeSearch.valueChanges.subscribe(q => {
       this.visitTypeResults.set(
         !q ? this.allVisitTypes
-           : this.allVisitTypes.filter(v => v.name.toLowerCase().includes((q||"").toLowerCase()))
+          : this.allVisitTypes.filter(v => v.name.toLowerCase().includes((q || "").toLowerCase()))
       );
     });
 
@@ -375,19 +376,21 @@ export class AppointmentDialogComponent implements OnInit {
     this.visitStatusSearch.valueChanges.subscribe(q => {
       this.visitStatusResults.set(
         !q ? this.allVisitStatuses
-           : this.allVisitStatuses.filter(s => s.name.toLowerCase().includes((q||"").toLowerCase()))
+          : this.allVisitStatuses.filter(s => s.name.toLowerCase().includes((q || "").toLowerCase()))
       );
     });
   }
 
   private patchDefaults(statuses: VisitStatus[], locations: Location[]) {
-    const date  = this.data.defaultDate ?? localDateStr();
-    const time  = this.data.defaultTime ?? "09:00";
-    const end   = this.addMinutes(time, 60);
+    const date = this.data.defaultDate ?? localDateStr();
+    const time = this.data.defaultTime ?? "09:00";
+    const end = this.addMinutes(time, 60);
     const first = statuses.length ? statuses[0] : null;
 
-    this.form.patchValue({ apptDate: date, startTime: time, endTime: end,
-      visitStatusId: first?.id ?? null });
+    this.form.patchValue({
+      apptDate: date, startTime: time, endTime: end,
+      visitStatusId: first?.id ?? null
+    });
     if (first) { this.visitStatusSearch.setValue(first.name, { emitEvent: false }); this.selectedStatusName.set(first.name); }
 
     if (this.data.resourceId) {
@@ -434,8 +437,8 @@ export class AppointmentDialogComponent implements OnInit {
       staffId: a.staffId ?? null,
       customerId: a.customerId,
       apptDate: a.apptDate ?? "",
-      startTime: (a.startTime ?? "09:00").substring(0,5),
-      endTime: (a.endTime ?? "10:00").substring(0,5),
+      startTime: (a.startTime ?? "09:00").substring(0, 5),
+      endTime: (a.endTime ?? "10:00").substring(0, 5),
       visitTypeId: a.visitTypeId ?? null,
       visitStatusId: a.visitStatusId ?? null,
       durationMin: a.durationMin ?? 60,
@@ -479,8 +482,8 @@ export class AppointmentDialogComponent implements OnInit {
   }
 
   // ── Location search ───────────────────────────────────────────
-  onLocFocus()  { this.locationResults.set(this._allLocations); this.showLocDrop.set(true); }
-  onLocBlur()   { setTimeout(() => this.showLocDrop.set(false), 200); }
+  onLocFocus() { this.locationResults.set(this._allLocations); this.showLocDrop.set(true); }
+  onLocBlur() { setTimeout(() => this.showLocDrop.set(false), 200); }
   selectLocation(loc: Location) {
     this.selectedLocationId = loc.id;
     this.selectedLocationName.set(loc.name);
@@ -530,7 +533,7 @@ export class AppointmentDialogComponent implements OnInit {
   onResourceChange() {
     const key = this.form.value.resourceKey ?? "";
     if (!key) { this.resourceTypeTag.set(""); return; }
-    const idx = key.indexOf("_"), type = key.substring(0, idx), id = Number(key.substring(idx+1));
+    const idx = key.indexOf("_"), type = key.substring(0, idx), id = Number(key.substring(idx + 1));
     if (type === "STAFF") { this.resourceTypeTag.set("Staff"); this.form.patchValue({ staffId: id }); }
     else { this.resourceTypeTag.set("Room"); }
   }
@@ -563,12 +566,12 @@ export class AppointmentDialogComponent implements OnInit {
       .pipe(catchError(() => of([] as any[])))
       .subscribe(schedules => {
         const d = new Date(date + "T00:00:00");
-        const dayName = ['SUNDAY','MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY'][d.getDay()];
+        const dayName = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'][d.getDay()];
 
         const match = (schedules ?? []).find((s: any) => {
           if (!s.open || s.dayOfWeek?.toUpperCase() !== dayName) return false;
           if (s.startDate && date < s.startDate) return false;
-          if (s.endDate   && date > s.endDate)   return false;
+          if (s.endDate && date > s.endDate) return false;
           return true;
         });
 
@@ -620,9 +623,9 @@ export class AppointmentDialogComponent implements OnInit {
     this.form.patchValue({ endTime: this.addMinutes(this.form.value.startTime ?? "09:00", Number(this.form.value.durationMin ?? 60)) }, { emitEvent: false });
   }
   private addMinutes(time: string, mins: number): string {
-    const [h, m] = time.substring(0,5).split(":").map(Number);
-    const total = h*60+m+mins;
-    return String(Math.floor(total/60)%24).padStart(2,"0")+":"+String(total%60).padStart(2,"0");
+    const [h, m] = time.substring(0, 5).split(":").map(Number);
+    const total = h * 60 + m + mins;
+    return String(Math.floor(total / 60) % 24).padStart(2, "0") + ":" + String(total % 60).padStart(2, "0");
   }
 
   cancel() { this.dialogRef.close(false); }
@@ -680,7 +683,8 @@ export class AppointmentDialogComponent implements OnInit {
 
         setTimeout(() => {
           const payRef = this.dialog.open(QuickPayDialogComponent, {
-            width: "480px",
+            width: "920px",
+            maxWidth: "96vw",
             data: { appointment: appt, paidAmount: this.paidAmount() },
             disableClose: false,
           });
@@ -722,9 +726,9 @@ export class AppointmentDialogComponent implements OnInit {
         width: "860px",
         maxHeight: "90vh",
         data: {
-          customerId:       appt.customerId,
+          customerId: appt.customerId,
           customerFullName: appt.customerFullName,
-          currentApptId:    appt.id,
+          currentApptId: appt.id,
         }
       });
     });
@@ -736,9 +740,9 @@ export class AppointmentDialogComponent implements OnInit {
         width: "820px",
         maxHeight: "90vh",
         data: {
-          appointmentId:    appt.id,
+          appointmentId: appt.id,
           customerFullName: appt.customerFullName,
-          apptDate:         appt.apptDate,
+          apptDate: appt.apptDate,
         },
         disableClose: true,
       });
@@ -819,7 +823,7 @@ export class AppointmentDialogComponent implements OnInit {
     // or hasn't changed anything that affects scheduling, just persist current values.
     // Use allowDoubleBook/allowOutsideHours = true to avoid blocking navigation
     // to sub-screens on pre-existing (already-saved) conflicts.
-    payload.allowDoubleBook   = true;
+    payload.allowDoubleBook = true;
     payload.allowOutsideHours = true;
 
     const req = this.data.appointment
@@ -845,26 +849,26 @@ export class AppointmentDialogComponent implements OnInit {
   private buildPayload(): any {
     const val = this.form.getRawValue();
     const key = val.resourceKey ?? "";
-    const idx = key.indexOf("_"), type = key.substring(0, idx), id = Number(key.substring(idx+1));
+    const idx = key.indexOf("_"), type = key.substring(0, idx), id = Number(key.substring(idx + 1));
 
     const payload: any = {
-      customerId:           val.customerId,
-      locationId:           this.selectedLocationId,
-      staffId:              val.staffId,
-      visitTypeId:          val.visitTypeId,
-      visitStatusId:        val.visitStatusId,
-      apptDate:             val.apptDate,
-      startTime:            val.startTime,
-      endTime:              val.endTime,
-      durationMin:          val.durationMin,
-      chargeAmount:         val.chargeAmount,
-      notes:                val.notes,
+      customerId: val.customerId,
+      locationId: this.selectedLocationId,
+      staffId: val.staffId,
+      visitTypeId: val.visitTypeId,
+      visitStatusId: val.visitStatusId,
+      apptDate: val.apptDate,
+      startTime: val.startTime,
+      endTime: val.endTime,
+      durationMin: val.durationMin,
+      chargeAmount: val.chargeAmount,
+      notes: val.notes,
       excludeAppointmentId: this.data.appointment?.id ?? null,
-      allowDoubleBook:      false,
-      allowOutsideHours:    false,
+      allowDoubleBook: false,
+      allowOutsideHours: false,
     };
-    if (type==="RES")   payload.resourceId      = id;
-    if (type==="STAFF") payload.staffResourceId = id;
+    if (type === "RES") payload.resourceId = id;
+    if (type === "STAFF") payload.staffResourceId = id;
     return payload;
   }
 
@@ -879,7 +883,7 @@ export class AppointmentDialogComponent implements OnInit {
       next: conflict => {
         this.checking.set(false);
         if (!conflict.available) {
-          const icons: Record<string,string> = {
+          const icons: Record<string, string> = {
             DOUBLE_BOOK: "⚠ Double Booking",
             OUTSIDE_HOURS: "⚠ Outside Working Hours",
             SAME_PATIENT_SAME_DAY: "⚠ Existing Appointment Today",
@@ -891,7 +895,7 @@ export class AppointmentDialogComponent implements OnInit {
               (conflict.conflictingCustomerName
                 ? ` (${conflict.conflictingCustomerName} at ${conflict.startTime ?? ""})`
                 : "");
-            
+
             const snackRef = this.snack.open(msg, "Book Anyway", { duration: 10000 });
             snackRef.onAction().subscribe(() => {
               this.proceedAnyway();
@@ -915,7 +919,7 @@ export class AppointmentDialogComponent implements OnInit {
 
   proceedAnyway() {
     if (!this.pendingPayload) return;
-    this.pendingPayload.allowDoubleBook   = true;
+    this.pendingPayload.allowDoubleBook = true;
     this.pendingPayload.allowOutsideHours = true;
     this.doSave(this.pendingPayload);
   }
@@ -942,7 +946,7 @@ export class AppointmentDialogComponent implements OnInit {
           this.data.refreshSchedule();
         }
       },
-      error: e  => {
+      error: e => {
         this.saving.set(false);
         this.snack.open(e.error?.message ?? "Could not save.", "×", { duration: 5000 });
       }
@@ -1015,12 +1019,12 @@ export class AppointmentDialogComponent implements OnInit {
   styles: [`.appt-modal{display:flex;flex-direction:column;max-height:90vh;} .modal-header{padding:18px 24px 14px;border-bottom:1px solid var(--stone-mid);display:flex;align-items:center;justify-content:space-between;} .modal-header h3{font-family:var(--font-display);font-size:20px;color:var(--jade);} .modal-body{padding:20px 24px;overflow-y:auto;flex:1;}`]
 })
 export class AllVisitsDialogComponent implements OnInit {
-  visits   = signal<Appointment[]>([]);
-  loading  = signal(true);
-  filter   = ""; fromDate = ""; toDate = "";
-  today    = localDateStr();
+  visits = signal<Appointment[]>([]);
+  loading = signal(true);
+  filter = ""; fromDate = ""; toDate = "";
+  today = localDateStr();
   filtered = signal<Appointment[]>([]);
-  constructor(@Inject(MAT_DIALOG_DATA) public data: any, public dialogRef: MatDialogRef<AllVisitsDialogComponent>, private http: HttpClient) {}
+  constructor(@Inject(MAT_DIALOG_DATA) public data: any, public dialogRef: MatDialogRef<AllVisitsDialogComponent>, private http: HttpClient) { }
   ngOnInit() {
     this.http.get<Appointment[]>(`${environment.apiUrl}/appointments/customer/${this.data.customerId}`)
       .subscribe({ next: v => { this.visits.set(v); this.loading.set(false); this.applyFilter(); }, error: () => this.loading.set(false) });
@@ -1028,11 +1032,11 @@ export class AllVisitsDialogComponent implements OnInit {
   applyFilter() {
     let list = [...this.visits()];
     if (this.filter === "upcoming") list = list.filter(v => (v.apptDate ?? "") >= this.today);
-    if (this.filter === "past")     list = list.filter(v => (v.apptDate ?? "") < this.today);
+    if (this.filter === "past") list = list.filter(v => (v.apptDate ?? "") < this.today);
     if (this.filter === "billable") list = list.filter(v => v.chargeAmount > 0);
     if (this.fromDate) list = list.filter(v => (v.apptDate ?? "") >= this.fromDate);
-    if (this.toDate)   list = list.filter(v => (v.apptDate ?? "") <= this.toDate);
-    list.sort((a,b) => (b.apptDate ?? "").localeCompare(a.apptDate ?? ""));
+    if (this.toDate) list = list.filter(v => (v.apptDate ?? "") <= this.toDate);
+    list.sort((a, b) => (b.apptDate ?? "").localeCompare(a.apptDate ?? ""));
     this.filtered.set(list);
   }
 }
@@ -1122,11 +1126,11 @@ export class AllVisitsDialogComponent implements OnInit {
 })
 export class VisitNotesDialogComponent implements OnInit {
   tab = "soap"; saving = signal(false); saveError = signal("");
-  notes = { subjective:"",objective:"",assessment:"",plan:"",chiefComplaint:"",followup:"",treatment:"",products:"",therapistInitials:"" };
+  notes = { subjective: "", objective: "", assessment: "", plan: "", chiefComplaint: "", followup: "", treatment: "", products: "", therapistInitials: "" };
 
   /** Only ADDITIONAL charges — VISIT_TYPE row is shown read-only */
-  charges: {description:string;code:string;qty:number;unitPrice:number;}[] = [];
-  visitTypeCharge: {description:string;unitPrice:number} | null = null;
+  charges: { description: string; code: string; qty: number; unitPrice: number; }[] = [];
+  visitTypeCharge: { description: string; unitPrice: number } | null = null;
 
   constructor(
     @Inject(MAT_DIALOG_DATA) public data: any,
@@ -1134,7 +1138,7 @@ export class VisitNotesDialogComponent implements OnInit {
     private http: HttpClient,
     private snack: MatSnackBar,
     private dialog: MatDialog
-  ) {}
+  ) { }
 
   addChargeRow() {
     const ref = this.dialog.open(ChargeCodePickerDialogComponent, {
@@ -1156,7 +1160,7 @@ export class VisitNotesDialogComponent implements OnInit {
   ngOnInit() {
     // Load SOAP notes
     this.http.get<any>(`${environment.apiUrl}/appointments/${this.data.appointmentId}/notes`)
-      .subscribe({ next: n => { if (n) { Object.assign(this.notes, { subjective:n.subjective??"",objective:n.objective??"",assessment:n.assessment??"",plan:n.plan??"",chiefComplaint:n.chiefComplaint??"",followup:n.followup??"",treatment:n.treatment??"",products:n.products??"",therapistInitials:n.therapistInitials??"" }); } }, error: () => {} });
+      .subscribe({ next: n => { if (n) { Object.assign(this.notes, { subjective: n.subjective ?? "", objective: n.objective ?? "", assessment: n.assessment ?? "", plan: n.plan ?? "", chiefComplaint: n.chiefComplaint ?? "", followup: n.followup ?? "", treatment: n.treatment ?? "", products: n.products ?? "", therapistInitials: n.therapistInitials ?? "" }); } }, error: () => { } });
 
     // Load charges from the new appt_charges table
     this.http.get<any[]>(`${environment.apiUrl}/appointments/${this.data.appointmentId}/charges`)
@@ -1167,13 +1171,13 @@ export class VisitNotesDialogComponent implements OnInit {
             .filter(r => r.source === 'ADDITIONAL')
             .map(r => ({ description: r.description ?? '', code: r.chargeCode ?? '', qty: Number(r.quantity ?? 1), unitPrice: Number(r.unitPrice ?? 0) }));
         },
-        error: () => {}
+        error: () => { }
       });
   }
 
   chargesTotal(): number {
     const addl = this.charges.reduce((s, r) => s + (Number(r.qty) || 0) * (Number(r.unitPrice) || 0), 0);
-    const base  = this.visitTypeCharge ? Number(this.visitTypeCharge.unitPrice) : 0;
+    const base = this.visitTypeCharge ? Number(this.visitTypeCharge.unitPrice) : 0;
     return base + addl;
   }
 
@@ -1301,7 +1305,7 @@ export class AuditLogsDialogComponent implements OnInit {
     @Inject(MAT_DIALOG_DATA) public data: any,
     public dialogRef: MatDialogRef<AuditLogsDialogComponent>,
     private http: HttpClient
-  ) {}
+  ) { }
 
   ngOnInit(): void {
     const entityType = this.data?.entityType || "APPOINTMENT";
@@ -1338,141 +1342,362 @@ export class AuditLogsDialogComponent implements OnInit {
   standalone: true,
   imports: [CommonModule, FormsModule, MatDialogModule, MatSnackBarModule],
   template: `
-    <div class="appt-modal">
-      <div class="modal-header">
-        <h3>💳 Collect Payment</h3>
-        <button class="close-btn" (click)="dialogRef.close()">✕</button>
-      </div>
-      <div class="modal-body">
-        <div style="background:var(--jade-mist);border-radius:var(--radius);padding:14px 16px;text-align:center;margin-bottom:20px;">
-          <div style="font-size:13px;color:var(--jade);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px;">
-            {{ data.appointment.customerFullName }}
-          </div>
-          <div style="font-size:12px;color:var(--ink-light);">
+    <div class="appt-modal qp-modal">
+      <div class="modal-header qp-header">
+        <div>
+          <h3 style="margin:0;">💳 Collect Payment</h3>
+          <div style="font-size:11px;color:var(--ink-light);margin-top:2px;">
             {{ data.appointment.apptDate | date:"mediumDate" }} · {{ data.appointment.visitTypeName || "Visit" }}
           </div>
         </div>
+        <button class="close-btn" (click)="closeDialog()">✕</button>
+      </div>
+      <div class="modal-body qp-body">
+        <div class="qp-split">
+          <!-- ══ LEFT 40%: Postal Envelope Patient Window + Charges Tab ══ -->
+          <div class="qp-left">
+            <!-- Postal Envelope Patient Window -->
+            <div class="env-window">
+              <div class="env-tag">PATIENT</div>
+              <div class="env-name">{{ customerFullName() }}</div>
+              <div class="env-dob">
+                DOB: {{ customerInfo()?.dateOfBirth ? (customerInfo()!.dateOfBirth | date:"mediumDate") : "—" }}
+              </div>
+              <div class="env-addr">
+                @for (line of customerAddressLines(); track $index) {
+                  <div>{{ line }}</div>
+                }
+                @if (!customerAddressLines().length) {
+                  <div style="color:var(--ink-light);">No address on file</div>
+                }
+              </div>
+            </div>
 
-        <div style="display:flex;flex-direction:column;gap:14px;">
-          <!-- Line 1: Total Charge Amount -->
-          <div class="form-group">
-            <label class="form-label">Total Charge Amount ($)</label>
-            <input type="text" class="form-control" [value]="chargeAmount" readonly
-                   style="background:var(--stone);color:var(--ink);font-weight:600;"/>
+            <!-- Below Patient Info: Charges Tab -->
+            <div class="charges-panel">
+              <div class="charges-tabs">
+                <button type="button" class="charges-tab active">Charges ({{ chargeRows().length }})</button>
+                <span style="margin-left:auto;font-size:11px;font-weight:700;color:var(--jade);">
+                  Total: {{ chargeAmount | currency }}
+                </span>
+              </div>
+              <div class="charges-table-wrap">
+                <table class="qp-tbl">
+                  <thead>
+                    <tr>
+                      <th>Code</th>
+                      <th>Description</th>
+                      <th style="text-align:right;">Qty</th>
+                      <th style="text-align:right;">Amt</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (r of chargeRows(); track $index) {
+                      <tr>
+                        <td><code>{{ r.chargeCode || "—" }}</code></td>
+                        <td>{{ r.description }}</td>
+                        <td style="text-align:right;">{{ r.quantity }}</td>
+                        <td style="text-align:right;font-weight:600;">{{ r.totalPrice | currency }}</td>
+                      </tr>
+                    }
+                    @if (!chargeRows().length) {
+                      <tr>
+                        <td colspan="4" style="text-align:center;padding:10px;color:var(--ink-light);">
+                          {{ data.appointment.visitTypeName || "Visit Charge" }} — {{ chargeAmount | currency }}
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
 
-          <!-- Line 2: Discount Option -->
-          <div style="padding:12px;background:var(--stone);border-radius:var(--radius);border:1px solid var(--stone-mid);display:flex;flex-direction:column;gap:10px;">
-            <div class="form-group" style="margin:0;">
-              <label class="form-label">Discount</label>
-              <select class="form-control" [(ngModel)]="selectedDiscountCodeId" (ngModelChange)="onDiscountCodeChange($event)">
-                <option [ngValue]="null">— No Discount —</option>
-                @for (dc of discountCodes(); track dc.id) {
-                  <option [ngValue]="dc.id">
-                    {{ dc.code }} — {{ dc.description }}
-                    ({{ dc.discountType === 'FLAT' ? ('$' + dc.discountValue + ' Flat') : (dc.discountValue + '%') }})
-                  </option>
-                }
-              </select>
+          <!-- ══ RIGHT 60%: Compact Payment Summary & Collection ══ -->
+          <div class="qp-right">
+            <!-- Top KPI Strip: Total Charges / Discount / Final Due -->
+            <div class="qp-totals-bar">
+              <div class="qp-stat">
+                <span class="qp-stat-lbl">Total Charges</span>
+                <span class="qp-stat-val">{{ chargeAmount | currency }}</span>
+              </div>
+              <div class="qp-stat">
+                <span class="qp-stat-lbl">Discount</span>
+                <span class="qp-stat-val" style="color:var(--jade);">−{{ computedDiscountAmount() | currency }}</span>
+              </div>
+              <div class="qp-stat">
+                <span class="qp-stat-lbl">Final Outstanding</span>
+                <span class="qp-stat-val" [style.color]="finalOutstandingAmount() > 0 ? 'var(--danger)' : 'var(--jade)'">
+                  {{ finalOutstandingAmount() | currency }}
+                </span>
+              </div>
             </div>
-            @if (discountType !== 'NONE') {
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end;">
+
+            <!-- Discount Selector -->
+            <div class="qp-box">
+              <div style="display:grid;grid-template-columns:{{ discountType !== 'NONE' ? '1.3fr 1fr' : '1fr' }};gap:8px;align-items:end;">
                 <div class="form-group" style="margin:0;">
-                  <label class="form-label">
-                    {{ discountType === 'FLAT' ? 'Discount Amount ($)' : 'Discount Percentage (%)' }}
-                  </label>
-                  <input type="number" class="form-control" [(ngModel)]="discountValue"
-                         (ngModelChange)="onDiscountValueChange()" step="0.01" min="0"
-                         [max]="discountType === 'PCT' ? 100 : null"/>
+                  <label class="form-label">Discount Code</label>
+                  <select class="form-control form-control-sm" [(ngModel)]="selectedDiscountCodeId" (ngModelChange)="onDiscountCodeChange($event)">
+                    <option [ngValue]="null">— No Discount —</option>
+                    @for (dc of discountCodes(); track dc.id) {
+                      <option [ngValue]="dc.id">
+                        {{ dc.code }} — {{ dc.description }}
+                        ({{ dc.discountType === 'FLAT' ? ('$' + dc.discountValue + ' Flat') : (dc.discountValue + '%') }})
+                      </option>
+                    }
+                  </select>
                 </div>
-                <div style="font-size:12px;color:var(--jade);padding-bottom:8px;">
-                  <div>Applied: <strong>−{{ computedDiscountAmount() | currency }}</strong></div>
-                  <div>Final Due: <strong>{{ netAfterDiscount() | currency }}</strong></div>
-                </div>
+                @if (discountType !== 'NONE') {
+                  <div class="form-group" style="margin:0;">
+                    <label class="form-label">
+                      {{ discountType === 'FLAT' ? 'Amount ($)' : 'Percent (%)' }}
+                    </label>
+                    <input type="number" class="form-control form-control-sm" [(ngModel)]="discountValue"
+                           (ngModelChange)="onDiscountValueChange()" step="0.01" min="0"
+                           [max]="discountType === 'PCT' ? 100 : null"
+                           style="text-align:right;font-variant-numeric:tabular-nums;"/>
+                  </div>
+                }
+              </div>
+            </div>
+
+            <!-- Payment Type + Paid + Date + Ref -->
+            <div class="qp-grid-2">
+              <div class="form-group" style="margin:0;">
+                <label class="form-label">Payment Type</label>
+                <select class="form-control form-control-sm" [(ngModel)]="method" (ngModelChange)="onMethodChange($event)">
+                  <option value="CARD">Credit / Debit Card (External)</option>
+                  @if (stripePaymentsEnabled()) {
+                    <option value="STRIPE_ONLINE">Stripe – Online</option>
+                    <option value="STRIPE_TERMINAL">Stripe – Terminal</option>
+                  }
+                  <option value="CASH">Cash</option>
+                  <option value="CHECK">Check</option>
+                  <option value="TRANSFER">Online / ACH</option>
+                  <option value="OTHER">Other</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label class="form-label">Paid ($)</label>
+                <input type="number" class="form-control form-control-sm" [(ngModel)]="amount" step="0.01" min="0"
+                       style="text-align:right;font-variant-numeric:tabular-nums;"/>
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label class="form-label">Reference / Last 4</label>
+                @if (isStripeMethod()) {
+                  <input class="form-control form-control-sm" [value]="stripeVerifiedRef() || 'Auto-filled after Stripe verification'"
+                         readonly style="background:var(--stone);color:var(--ink-light);"/>
+                } @else {
+                  <input class="form-control form-control-sm" [(ngModel)]="reference"
+                         placeholder="e.g. 4242, Check #101"/>
+                }
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label class="form-label">Payment Date</label>
+                <input type="date" class="form-control form-control-sm" [(ngModel)]="payDate"/>
+              </div>
+            </div>
+
+            @if (isStripeMethod()) {
+              <div class="qp-box" style="margin-top:2px;">
+                @if (stripeStatus() && (!stripeStatus().enabled || !stripeStatus().authenticated)) {
+                  <div style="padding:8px 10px;border-radius:6px;background:#fde8e6;border:1px solid #f5c6c3;color:#9a1f17;font-size:12px;">
+                    Stripe payments are not ready. Enable &amp; authenticate Stripe in <strong>Settings → Payment Settings</strong>.
+                  </div>
+                } @else if (method === 'STRIPE_ONLINE') {
+                  <div style="font-size:12px;font-weight:600;margin-bottom:4px;">Stripe – Online Card Entry</div>
+                  @if (stripeOnlineReady()) {
+                    <div id="quick-pay-stripe-element" style="padding:8px;background:#fff;border:1px solid var(--stone-mid);border-radius:6px;"></div>
+                  } @else {
+                    <div style="font-size:11px;color:var(--ink-light);">
+                      Click <strong>Open Stripe Card Form</strong> below to process and verify card payment.
+                    </div>
+                  }
+                } @else if (method === 'STRIPE_TERMINAL') {
+                  <div style="font-size:12px;font-weight:600;margin-bottom:6px;">Stripe – Terminal Reader</div>
+                  <div class="qp-grid-2">
+                    <div class="form-group" style="margin:0;">
+                      <label class="form-label">Registered Reader</label>
+                      <select class="form-control form-control-sm" [(ngModel)]="selectedReaderId" [disabled]="terminalWaiting()">
+                        <option value="">— Select reader —</option>
+                        @for (r of terminalReaders(); track r.id) {
+                          <option [value]="r.id">{{ r.label }} ({{ r.status || 'unknown' }})</option>
+                        }
+                      </select>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                      <label class="form-label">Or Reader ID</label>
+                      <input class="form-control form-control-sm" [(ngModel)]="selectedReaderId" placeholder="tmr_..." [disabled]="terminalWaiting()"/>
+                    </div>
+                  </div>
+                  @if (terminalStatusMsg()) {
+                    <div style="margin-top:6px;padding:7px 10px;background:#eef7ee;border:1px solid #b8dfba;border-radius:6px;font-size:11px;color:#1b5e20;">
+                      {{ terminalStatusMsg() }}
+                    </div>
+                  }
+                }
+              </div>
+            }
+
+            @if (error()) {
+              <div style="padding:8px 12px;border-radius:var(--radius);background:#fde8e6;border:1px solid #f5c6c3;color:#9a1f17;font-size:12px;">
+                {{ error() }}
               </div>
             }
           </div>
-
-          <!-- Line 3: Paid Amount -->
-          <div class="form-group">
-            <label class="form-label">Paid Amount ($)</label>
-            <input type="number" class="form-control" [(ngModel)]="amount"
-                   step="0.01" min="0"/>
-          </div>
-          <div class="form-group">
-            <label class="form-label">Payment Method</label>
-            <select class="form-control" [(ngModel)]="method">
-              <option value="CARD">Credit / Debit Card</option>
-              <option value="CASH">Cash</option>
-              <option value="CHECK">Check</option>
-              <option value="TRANSFER">Online / ACH</option>
-              <option value="OTHER">Other</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label class="form-label">Reference / Last 4</label>
-            <input class="form-control" [(ngModel)]="reference"
-                   placeholder="e.g. 4242, Check #101, Txn ID"/>
-          </div>
-          <div class="form-group">
-            <label class="form-label">Payment Date</label>
-            <input type="date" class="form-control" [(ngModel)]="payDate"/>
-          </div>
         </div>
-
-        @if (error()) {
-          <div style="margin-top:12px;padding:10px 16px;border-radius:var(--radius);
-                      background:#fde8e6;border:1px solid #f5c6c3;color:#9a1f17;font-size:13px;">
-            {{ error() }}
-          </div>
-        }
       </div>
-      <div class="modal-footer">
-        <div style="flex:1;"></div>
-        <button class="btn btn-ghost" (click)="dialogRef.close()">Cancel</button>
-        <button class="btn btn-primary" (click)="save()" [disabled]="saving()">
-          {{ saving() ? "Posting…" : "Post Payment" }}
-        </button>
+      <div class="modal-footer qp-footer">
+        <div style="flex:1;font-size:12px;color:var(--ink-light);">
+          Net Due: <strong>{{ netAfterDiscount() | currency }}</strong>
+        </div>
+        <button class="btn btn-ghost" (click)="closeDialog()">Cancel</button>
+        @if (method === 'STRIPE_ONLINE') {
+          @if (!stripeOnlineReady()) {
+            <button class="btn btn-primary" (click)="prepareStripeOnline()" [disabled]="saving() || !isStripeReady()">
+              {{ saving() ? "Preparing…" : "Open Stripe Card Form" }}
+            </button>
+          } @else {
+            <button class="btn btn-primary" (click)="confirmStripeOnline()" [disabled]="saving()">
+              {{ saving() ? "Verifying…" : "Pay & Verify with Stripe" }}
+            </button>
+          }
+        } @else if (method === 'STRIPE_TERMINAL') {
+          @if (terminalWaiting()) {
+            <button class="btn btn-outline" (click)="stopTerminalPolling()">Stop Waiting</button>
+          } @else {
+            <button class="btn btn-primary" (click)="startStripeTerminal()" [disabled]="saving() || !isStripeReady()">
+              {{ saving() ? "Sending…" : "Send to Terminal Reader" }}
+            </button>
+          }
+        } @else {
+          <button class="btn btn-primary" (click)="save()" [disabled]="saving()">
+            {{ saving() ? "Posting…" : "Post Payment" }}
+          </button>
+        }
       </div>
     </div>
   `,
-  styles: [`.appt-modal{display:flex;flex-direction:column;max-height:80vh;} .modal-header{padding:18px 24px 14px;border-bottom:1px solid var(--stone-mid);display:flex;align-items:center;justify-content:space-between;} .modal-header h3{font-family:var(--font-display);font-size:22px;color:var(--jade);} .modal-body{padding:20px 24px;overflow-y:auto;flex:1;} .modal-footer{padding:14px 24px;border-top:1px solid var(--stone-mid);display:flex;align-items:center;gap:8px;}`]
+  styles: [`
+    .qp-modal { display:flex; flex-direction:column; max-height:88vh; }
+    .qp-header { padding:12px 18px; border-bottom:1px solid var(--stone-mid); display:flex; align-items:center; justify-content:space-between; }
+    .qp-header h3 { font-family:var(--font-display); font-size:19px; color:var(--jade); }
+    .qp-body { padding:14px 18px; overflow-y:auto; flex:1; }
+    .qp-footer { padding:10px 18px; border-top:1px solid var(--stone-mid); display:flex; align-items:center; gap:8px; }
+    .qp-split { display:grid; grid-template-columns:40% 1fr; gap:14px; align-items:start; }
+    .qp-left { display:flex; flex-direction:column; gap:10px; }
+    .qp-right { display:flex; flex-direction:column; gap:10px; }
+    .env-window { position:relative; background:#fff; border:1.5px solid #cbd5e1; border-radius:10px; padding:10px 12px; box-shadow:inset 0 1px 3px rgba(0,0,0,.06); font-size:12px; line-height:1.4; }
+    .env-tag { position:absolute; top:8px; right:10px; font-size:9px; font-weight:700; letter-spacing:.08em; color:var(--ink-light); }
+    .env-name { font-weight:700; font-size:13px; color:var(--ink); }
+    .env-dob { font-size:11px; color:var(--ink-mid); margin-bottom:4px; }
+    .env-addr { font-size:11px; color:var(--ink); }
+    .charges-panel { border:1px solid var(--stone-mid); border-radius:8px; background:#fff; overflow:hidden; }
+    .charges-tabs { display:flex; align-items:center; padding:6px 10px; background:var(--stone); border-bottom:1px solid var(--stone-mid); }
+    .charges-tab { border:none; background:#fff; color:var(--jade); font-size:11px; font-weight:700; padding:4px 10px; border-radius:5px; border-bottom:2px solid var(--jade); cursor:default; }
+    .charges-table-wrap { max-height:175px; overflow-y:auto; }
+    .qp-tbl { width:100%; border-collapse:collapse; font-size:11px; }
+    .qp-tbl th { text-align:left; padding:5px 8px; background:var(--stone); color:var(--ink-mid); font-weight:600; border-bottom:1px solid var(--stone-mid); }
+    .qp-tbl td { padding:5px 8px; border-bottom:1px solid var(--stone); }
+    .qp-tbl code { font-size:10px; background:var(--stone); padding:1px 4px; border-radius:3px; }
+    .qp-totals-bar { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+    .qp-stat { background:var(--stone); border:1px solid var(--stone-mid); border-radius:8px; padding:8px 10px; display:flex; flex-direction:column; gap:2px; }
+    .qp-stat-lbl { font-size:10px; text-transform:uppercase; letter-spacing:.05em; color:var(--ink-light); font-weight:700; }
+    .qp-stat-val { font-size:15px; font-weight:700; color:var(--ink); text-align:right; font-variant-numeric:tabular-nums; }
+    .qp-box { padding:9px 11px; background:var(--stone); border:1px solid var(--stone-mid); border-radius:8px; }
+    .qp-grid-2 { display:grid; grid-template-columns:1fr 1fr; gap:8px 10px; }
+    .form-control-sm { padding:5px 8px; font-size:12px; height:32px; }
+    @media (max-width:740px) { .qp-split { grid-template-columns:1fr; } }
+  `]
 })
-export class QuickPayDialogComponent implements OnInit {
+export class QuickPayDialogComponent implements OnInit, OnDestroy {
   chargeAmount = 0;
-  amount       = 0;
-  method       = "CARD";
-  reference    = "";
-  payDate      = localDateStr();
-  saving       = signal(false);
-  error        = signal("");
+  amount = 0;
+  method = "CARD";
+  reference = "";
+  payDate = localDateStr();
+  saving = signal(false);
+  error = signal("");
 
-  discountCodes          = signal<DiscountCode[]>([]);
+  discountCodes = signal<DiscountCode[]>([]);
+  customerInfo = signal<Customer | null>(null);
+  chargeRows = signal<Array<{ description: string; chargeCode: string; quantity: number; unitPrice: number; totalPrice: number }>>([]);
   selectedDiscountCodeId: number | null = null;
-  discountCode           = "";
+  discountCode = "";
   discountType: "NONE" | "FLAT" | "PCT" = "NONE";
-  discountValue          = 0;
-  hasExistingPayment     = false;
+  discountValue = 0;
+  hasExistingPayment = false;
+
+  stripeStatus = signal<any>(null);
+  stripeOnlineReady = signal(false);
+  stripeVerifiedRef = signal("");
+  terminalReaders = signal<any[]>([]);
+  selectedReaderId = "";
+  terminalWaiting = signal(false);
+  terminalStatusMsg = signal("");
+  private stripeClient: any = null;
+  private stripeElements: any = null;
+  private stripePaymentEl: any = null;
+  private stripeIntentId = "";
+  private terminalPollTimer: any = null;
+  private stripeScriptEl?: HTMLScriptElement;
 
   constructor(
     @Inject(MAT_DIALOG_DATA) public data: any,
     public dialogRef: MatDialogRef<QuickPayDialogComponent>,
     private http: HttpClient,
-    private snack: MatSnackBar
+    private snack: MatSnackBar,
+    private billSvc: BillingService
   ) {
     this.chargeAmount = Number(data.appointment?.chargeAmount ?? 0);
-    this.amount       = data.paidAmount != null ? Number(data.paidAmount) : 0;
+    this.amount = data.paidAmount != null ? Number(data.paidAmount) : 0;
     this.hasExistingPayment = data.paidAmount != null && Number(data.paidAmount) > 0;
   }
 
   ngOnInit(): void {
+    this.billSvc.getStripeConnectStatus().subscribe({
+      next: s => {
+        this.stripeStatus.set(s);
+        if (!s?.enabled && this.isStripeMethod()) {
+          this.method = "CARD";
+          this.resetStripeUi();
+        }
+      },
+      error: () => this.stripeStatus.set({ enabled: false, authenticated: false })
+    });
     this.http.get<DiscountCode[]>(`${environment.apiUrl}/discount-codes?activeOnly=true`).subscribe({
       next: rows => this.discountCodes.set(rows || []),
       error: () => this.discountCodes.set([])
     });
 
+    const custId = this.data?.appointment?.customerId;
+    if (custId) {
+      this.http.get<Customer>(`${environment.apiUrl}/customers/${custId}`).subscribe({
+        next: c => this.customerInfo.set(c),
+        error: () => { }
+      });
+    }
+
     const apptId = this.data?.appointment?.id;
     if (!apptId) return;
+    this.http.get<any[]>(`${environment.apiUrl}/appointments/${apptId}/charges`).subscribe({
+      next: rows => {
+        const mapped = (rows || []).map(r => {
+          const qty = Number(r.quantity ?? 1);
+          const unitPrice = Number(r.unitPrice ?? 0);
+          return {
+            description: r.description ?? "",
+            chargeCode: r.chargeCode ?? "",
+            quantity: qty,
+            unitPrice,
+            totalPrice: r.totalPrice != null ? Number(r.totalPrice) : qty * unitPrice,
+          };
+        });
+        this.chargeRows.set(mapped);
+      },
+      error: () => { }
+    });
     this.http.get<any>(`${environment.apiUrl}/appointments/${apptId}/payment`).subscribe({
       next: p => {
         if (p) {
@@ -1483,21 +1708,43 @@ export class QuickPayDialogComponent implements OnInit {
           if (p.paymentDate) this.payDate = p.paymentDate;
           if (p.discountType && p.discountType !== "NONE") {
             this.selectedDiscountCodeId = p.discountCodeId ?? null;
-            this.discountCode  = p.discountCode ?? "";
-            this.discountType  = p.discountType;
+            this.discountCode = p.discountCode ?? "";
+            this.discountType = p.discountType;
             this.discountValue = Number(p.discountValue ?? 0);
           }
         }
       },
-      error: () => {}
+      error: () => { }
     });
+  }
+
+  customerFullName(): string {
+    const c = this.customerInfo();
+    if (c) return `${c.lastName}, ${c.firstName}`.trim();
+    return this.data?.appointment?.customerFullName ?? "Patient";
+  }
+
+  customerAddressLines(): string[] {
+    const c = this.customerInfo();
+    if (!c) return [];
+    const lines: string[] = [];
+    if (c.address1) lines.push(c.address1);
+    if (c.address2) lines.push(c.address2);
+    const cityStateZip = [c.city, [c.state, c.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+    if (cityStateZip) lines.push(cityStateZip);
+    return lines;
+  }
+
+  finalOutstandingAmount(): number {
+    const paid = Math.max(0, Number(this.amount) || 0);
+    return Number(Math.max(0, this.netAfterDiscount() - paid).toFixed(2));
   }
 
   onDiscountCodeChange(codeId: number | null) {
     if (codeId == null) {
       this.selectedDiscountCodeId = null;
-      this.discountCode  = "";
-      this.discountType  = "NONE";
+      this.discountCode = "";
+      this.discountType = "NONE";
       this.discountValue = 0;
       if (!this.hasExistingPayment) this.amount = 0;
       return;
@@ -1505,8 +1752,8 @@ export class QuickPayDialogComponent implements OnInit {
     const dc = this.discountCodes().find(d => d.id === codeId);
     if (dc) {
       this.selectedDiscountCodeId = dc.id;
-      this.discountCode  = dc.code;
-      this.discountType  = dc.discountType;
+      this.discountCode = dc.code;
+      this.discountType = dc.discountType;
       this.discountValue = Number(dc.discountValue ?? 0);
       this.amount = this.netAfterDiscount();
     }
@@ -1537,7 +1784,237 @@ export class QuickPayDialogComponent implements OnInit {
     return Number(Math.max(0, gross - this.computedDiscountAmount()).toFixed(2));
   }
 
+  ngOnDestroy(): void {
+    this.resetStripeUi();
+  }
+
+  closeDialog() {
+    this.resetStripeUi();
+    this.dialogRef.close();
+  }
+
+  isStripeMethod(): boolean {
+    return this.method === "STRIPE_ONLINE" || this.method === "STRIPE_TERMINAL";
+  }
+
+  stripePaymentsEnabled(): boolean {
+    return this.stripeStatus()?.enabled === true;
+  }
+
+  isStripeReady(): boolean {
+    const s = this.stripeStatus();
+    return !!(s && s.enabled === true && s.authenticated === true);
+  }
+
+  onMethodChange(m: string) {
+    this.resetStripeUi();
+    this.error.set("");
+    if (m === "STRIPE_TERMINAL" && this.isStripeReady()) {
+      this.billSvc.getStripeTerminalReaders().subscribe({
+        next: list => {
+          this.terminalReaders.set(list || []);
+          if (list?.length && !this.selectedReaderId) {
+            const online = list.find(r => r.status === "online");
+            this.selectedReaderId = (online ?? list[0]).id;
+          }
+        },
+        error: () => this.terminalReaders.set([])
+      });
+    }
+  }
+
+  private validateStripeAmount(): number | null {
+    if (!this.isStripeReady()) {
+      this.error.set("Enable and authenticate Stripe under Settings → Payment Settings first.");
+      return null;
+    }
+    const paid = Number(this.amount ?? 0);
+    if (!Number.isFinite(paid) || paid <= 0) {
+      this.error.set("Stripe payment amount must be greater than $0.00.");
+      return null;
+    }
+    return paid;
+  }
+
+  private buildStripePayload(paid: number, readerId?: string) {
+    return {
+      invoiceId: this.data.appointment.invoiceId ?? null,
+      invoiceIds: this.data.appointment.invoiceId ? [this.data.appointment.invoiceId] : [],
+      appointmentId: this.data.appointment.id,
+      amount: paid,
+      readerId,
+      discountCodeId: this.selectedDiscountCodeId,
+      discountCode: this.discountCode || null,
+      discountType: this.discountType,
+      discountValue: this.discountType === "NONE" ? 0 : Number(this.discountValue || 0),
+    };
+  }
+
+  prepareStripeOnline() {
+    this.error.set("");
+    const paid = this.validateStripeAmount();
+    if (paid == null) return;
+
+    this.saving.set(true);
+    this.billSvc.createStripeOnlineIntent(this.buildStripePayload(paid)).subscribe({
+      next: async res => {
+        try {
+          await this.loadStripeJs();
+          const StripeFn = (window as any).Stripe;
+          if (!StripeFn) throw new Error("Stripe.js failed to load.");
+          this.stripeIntentId = res.paymentIntentId;
+          this.stripeClient = StripeFn(res.publishableKey);
+          this.stripeElements = this.stripeClient.elements({ clientSecret: res.clientSecret });
+          this.stripePaymentEl = this.stripeElements.create("payment");
+          this.stripeOnlineReady.set(true);
+          setTimeout(() => this.stripePaymentEl?.mount("#quick-pay-stripe-element"), 0);
+        } catch (err: any) {
+          this.error.set(err?.message ?? "Unable to initialize Stripe card form.");
+        }
+        this.saving.set(false);
+      },
+      error: e => {
+        this.saving.set(false);
+        this.error.set(e.error?.message ?? "Could not create Stripe PaymentIntent.");
+      }
+    });
+  }
+
+  async confirmStripeOnline() {
+    if (!this.stripeClient || !this.stripeElements || !this.stripeIntentId) return;
+    this.saving.set(true);
+    this.error.set("");
+    try {
+      const result = await this.stripeClient.confirmPayment({
+        elements: this.stripeElements,
+        redirect: "if_required",
+      });
+      if (result.error) {
+        this.saving.set(false);
+        this.error.set(result.error.message ?? "Stripe payment failed. Payment was not recorded.");
+        return;
+      }
+      this.verifyStripeIntent(this.stripeIntentId, true);
+    } catch (err: any) {
+      this.saving.set(false);
+      this.error.set(err?.message ?? "Stripe payment failed. Payment was not recorded.");
+    }
+  }
+
+  startStripeTerminal() {
+    this.error.set("");
+    const paid = this.validateStripeAmount();
+    if (paid == null) return;
+    const readerId = (this.selectedReaderId || "").trim();
+    if (!readerId) { this.error.set("Select or enter a Stripe Terminal reader ID."); return; }
+
+    this.saving.set(true);
+    this.billSvc.startStripeTerminalPayment(this.buildStripePayload(paid, readerId)).subscribe({
+      next: res => {
+        this.saving.set(false);
+        this.stripeIntentId = res.paymentIntentId;
+        this.terminalWaiting.set(true);
+        this.terminalStatusMsg.set(`Payment sent to reader ${readerId} (${res.readerActionStatus}). Waiting for customer card tap/insert…`);
+        this.pollTerminalVerification();
+      },
+      error: e => {
+        this.saving.set(false);
+        this.error.set(e.error?.message ?? "Could not send payment to Terminal reader.");
+      }
+    });
+  }
+
+  private pollTerminalVerification() {
+    this.stopTerminalPollingOnly();
+    let attempts = 0;
+    this.terminalPollTimer = setInterval(() => {
+      attempts++;
+      if (!this.terminalWaiting() || !this.stripeIntentId || attempts > 60) {
+        if (attempts > 60 && this.terminalWaiting()) {
+          this.stopTerminalPolling();
+          this.error.set("Timed out waiting for Terminal reader confirmation. Payment was not recorded.");
+        }
+        return;
+      }
+      this.verifyStripeIntent(this.stripeIntentId, false);
+    }, 2000);
+  }
+
+  private verifyStripeIntent(intentId: string, singleShot: boolean) {
+    this.billSvc.verifyStripePayment(intentId).subscribe({
+      next: res => {
+        if (res?.verified === true) {
+          this.stopTerminalPollingOnly();
+          this.terminalWaiting.set(false);
+          this.saving.set(false);
+          this.stripeVerifiedRef.set(res.transactionId ?? intentId);
+          this.resetStripeUi();
+          this.snack.open(`Stripe payment verified (${res.transactionId}).`, "×", { duration: 3500 });
+          this.dialogRef.close({ paid: true, amount: Number(res.amount ?? this.amount) });
+          return;
+        }
+        if (singleShot) {
+          this.saving.set(false);
+          this.error.set(res?.failureMessage ?? `Stripe payment status is "${res?.status ?? "incomplete"}". Payment was not recorded.`);
+        } else if (res?.failureMessage || res?.status === "canceled") {
+          this.stopTerminalPolling();
+          this.error.set(res?.failureMessage ?? "Terminal payment was canceled or declined. Payment was not recorded.");
+        }
+      },
+      error: e => {
+        if (singleShot) {
+          this.saving.set(false);
+          this.error.set(e.error?.message ?? "Unable to verify Stripe payment.");
+        }
+      }
+    });
+  }
+
+  stopTerminalPolling() {
+    this.stopTerminalPollingOnly();
+    this.terminalWaiting.set(false);
+    this.terminalStatusMsg.set("");
+  }
+
+  private stopTerminalPollingOnly() {
+    if (this.terminalPollTimer) {
+      clearInterval(this.terminalPollTimer);
+      this.terminalPollTimer = null;
+    }
+  }
+
+  private resetStripeUi() {
+    this.stopTerminalPollingOnly();
+    this.terminalWaiting.set(false);
+    this.terminalStatusMsg.set("");
+    this.stripeOnlineReady.set(false);
+    this.stripeVerifiedRef.set("");
+    this.stripeIntentId = "";
+    this.stripeClient = null;
+    this.stripeElements = null;
+    try { this.stripePaymentEl?.unmount(); } catch { }
+    this.stripePaymentEl = null;
+  }
+
+  private loadStripeJs(): Promise<void> {
+    if ((window as any).Stripe) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      if (this.stripeScriptEl) { resolve(); return; }
+      const s = document.createElement("script");
+      s.src = "https://js.stripe.com/v3/";
+      s.async = true;
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error("Could not load Stripe.js."));
+      document.head.appendChild(s);
+      this.stripeScriptEl = s;
+    });
+  }
+
   save() {
+    if (this.isStripeMethod()) {
+      this.error.set("Use the Stripe payment controls above to process and verify Stripe payments.");
+      return;
+    }
     const paid = Number(this.amount ?? 0);
     const hasDiscount = this.discountType !== "NONE" && this.computedDiscountAmount() > 0;
     if (paid < 0 || Number.isNaN(paid) || (paid === 0 && !hasDiscount)) {
@@ -1551,18 +2028,18 @@ export class QuickPayDialogComponent implements OnInit {
     this.saving.set(true);
     this.error.set("");
     this.http.post(`${environment.apiUrl}/payments`, {
-      customerId:     this.data.appointment.customerId,
-      invoiceIds:     this.data.appointment.invoiceId ? [this.data.appointment.invoiceId] : [],
-      appointmentId:  this.data.appointment.id,
-      amount:         paid,
-      method:         this.method,
-      reference:      this.reference,
-      paymentDate:    this.payDate,
+      customerId: this.data.appointment.customerId,
+      invoiceIds: this.data.appointment.invoiceId ? [this.data.appointment.invoiceId] : [],
+      appointmentId: this.data.appointment.id,
+      amount: paid,
+      method: this.method,
+      reference: this.reference,
+      paymentDate: this.payDate,
       discountCodeId: this.selectedDiscountCodeId,
-      discountCode:   this.discountCode || null,
-      discountType:   this.discountType,
-      discountValue:  this.discountType === "NONE" ? 0 : Number(this.discountValue || 0),
-      notes:          `Payment for appointment on ${this.data.appointment.apptDate}`,
+      discountCode: this.discountCode || null,
+      discountType: this.discountType,
+      discountValue: this.discountType === "NONE" ? 0 : Number(this.discountValue || 0),
+      notes: `Payment for appointment on ${this.data.appointment.apptDate}`,
     }).subscribe({
       next: () => {
         this.saving.set(false);

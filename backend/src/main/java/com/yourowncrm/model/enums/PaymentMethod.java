@@ -13,4 +13,4 @@ package com.yourowncrm.model.enums;
  * looked like a generic "validation failed" / CORS error in the browser
  * network tab — the request never even reached the validation layer.
  */
-public enum PaymentMethod { CASH, CARD, CHECK, TRANSFER, OTHER }
+public enum PaymentMethod { CASH, CARD, STRIPE_ONLINE, STRIPE_TERMINAL, CHECK, TRANSFER, OTHER }

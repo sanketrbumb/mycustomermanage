@@ -1,79 +1,39 @@
-# Your Own CRM — Wellness & Spa Practice Management
+# Your Own CRM — Stripe Connect phases 1–4
 
-A full-stack multi-tenant CRM built for wellness and spa businesses.
+This is a source update based on the replacement `frontendz.zip` archive. It preserves the uploaded backend project, Angular frontend, Flyway migrations V1–V30, and the existing database-backed platform Resend / tenant email settings.
 
-## Tech Stack
-| Layer | Technology |
-|---|---|
-| Frontend | Angular 18 (standalone), Angular Material |
-| Backend | Spring Boot 3.2, Java 17 |
-| Database | PostgreSQL 16 |
-| Auth | JWT (jjwt 0.12.5), BCrypt |
-| Schema | Flyway migrations |
+## What changed
 
-## Quick Start
+- Tenant model and V31 migration now store a Stripe connected-account ID and account readiness flags.
+- Stripe Connect Express hosted onboarding is available from the new **Stripe Setup** page.
+- Online card payments use a server-created connected-account PaymentIntent and Stripe.js Payment Element.
+- In-person payments use Stripe Terminal server-driven smart-reader processing.
+- A dedicated Connect webhook verifies the Connect endpoint signature, validates the connected account and invoice metadata, deduplicates event IDs, and records the successful payment through the existing billing service.
+- Platform CRM subscription billing remains separate and continues using the existing platform Stripe customer/subscription fields and webhook.
+- No card numbers or CVC values are stored by the CRM.
 
-### Prerequisites
-- Java 17+
-- Node.js 18+
-- PostgreSQL 16
-- Maven 3.9+
+## Apply and run
 
-### 1 — Database Setup
-```sql
-CREATE DATABASE yourowncrm;
-CREATE USER yourowncrm WITH PASSWORD 'yourowncrm';
-GRANT ALL PRIVILEGES ON DATABASE yourowncrm TO yourowncrm;
-GRANT ALL ON SCHEMA public TO yourowncrm;
-```
-Then run `database/master.sql` in pgAdmin.
+1. Back up your PostgreSQL database.
+2. Configure the Stripe test-mode environment variables listed in `STRIPE_IMPLEMENTATION.md`.
+3. Run the backend from `backend/` using Java 17+ and Maven:
+   ```bash
+   mvn clean verify
+   ```
+4. Start the backend against a staging database and allow Flyway to apply V31.
+5. Install frontend dependencies and run:
+   ```bash
+   npm ci
+   npm run build
+   ```
+6. Open **Stripe Setup** in the CRM, connect a Stripe test account, and test both online and Terminal payments.
+7. Do not switch to live keys until Connect onboarding, payment success/failure, webhook retries, invoice allocation, and reconciliation have been tested.
 
-### 2 — Backend
-```cmd
-cd backend
-copy src\main\resources\application.yml.template src\main\resources\application.yml
-:: Edit application.yml with your DB password and JWT secret
-mvn clean spring-boot:run
-```
-Wait for: `Started YourOwnCrmApplication`
+## Scope and known limitations
 
-### 3 — Frontend
-```cmd
-cd frontend
-npm install
-npm start
-```
-Open: http://localhost:4200
-
-### Demo Login
-| Field | Value |
-|---|---|
-| Organization | `demo` |
-| Username | `admin` |
-| Password | `admin123` |
-
-## Features
-- **Schedule** — Day/Week calendar, resource & staff columns, appointment booking with SOAP notes
-- **Admin** — Staff, Resources, Customers, Visit Types/Statuses, Locations, Working Hours
-- **Billing** — Invoices with line items, Payments with invoice linking, Print/receipts
-- **Reports** — Daily, Monthly, YTD summaries *(coming soon)*
-- **Audit Trail** — created_by, updated_by, deleted_by on all tables
-
-## Project Structure
-```
-yourowncrm/
-├── backend/          Spring Boot backend
-├── frontend/         Angular 18 frontend
-├── database/         SQL schema and migrations
-└── README.md
-```
-
-## Branch Strategy
-| Branch | Purpose |
-|---|---|
-| `main` | Stable releases |
-| `develop` | Active development |
-| `feature/*` | Individual features |
-
-## Changelog
-See [CHANGELOG.md](CHANGELOG.md) for full history.
+- USD only; full outstanding invoice balance only in the initial release.
+- Stripe Express is the selected connected-account type for this implementation; Stripe-hosted onboarding is used.
+- No application fee is configured; direct charges are created in the tenant connected-account context.
+- Terminal payments require a supported network-connected smart reader registered to the correct connected account. The operator enters the reader ID in the Stripe Setup page.
+- Stripe refunds are not part of these four phases. Do not use the CRM's manual refund flow to represent an actual Stripe refund.
+- Java compilation, Maven tests, PostgreSQL migration execution, and live Stripe test-mode workflows still need to be run in an environment with Maven, PostgreSQL, and Stripe credentials.

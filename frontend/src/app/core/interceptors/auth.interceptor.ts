@@ -18,7 +18,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   return next(req).pipe(
     catchError((err: HttpErrorResponse) => {
       // 401 on anything other than the login attempt itself = token invalid
-      if (err.status === 401 && !req.url.includes("/auth/login")) {
+      if (err.status === 401 && !req.url.includes("/auth/login") && !req.url.includes("/auth/logout")) {
         auth.logout();
       }
       return throwError(() => err);

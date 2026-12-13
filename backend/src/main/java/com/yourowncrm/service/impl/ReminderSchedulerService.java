@@ -2,195 +2,253 @@ package com.yourowncrm.service.impl;
 
 import com.yourowncrm.model.Appointment;
 import com.yourowncrm.model.Customer;
+import com.yourowncrm.model.MessageDelivery;
 import com.yourowncrm.model.ReminderTemplate;
+import com.yourowncrm.model.Tenant;
 import com.yourowncrm.repository.AppointmentRepository;
+import com.yourowncrm.repository.MessageDeliveryRepository;
 import com.yourowncrm.repository.ReminderTemplateRepository;
+import com.yourowncrm.repository.TenantRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
+import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 public class ReminderSchedulerService {
-
     private static final Logger log = LoggerFactory.getLogger(ReminderSchedulerService.class);
+    private static final int MAX_ATTEMPTS = 5;
+    private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy");
+    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("h:mm a");
 
     private final ReminderTemplateRepository templateRepo;
     private final AppointmentRepository apptRepo;
+    private final MessageDeliveryRepository deliveryRepo;
+    private final TenantRepository tenantRepo;
     private final EmailService emailService;
+    private final TenantEmailSettingsService tenantEmailSettings;
 
-    @Autowired
     public ReminderSchedulerService(ReminderTemplateRepository templateRepo,
-                                   AppointmentRepository apptRepo,
-                                   EmailService emailService) {
+                                    AppointmentRepository apptRepo,
+                                    MessageDeliveryRepository deliveryRepo,
+                                    TenantRepository tenantRepo,
+                                    EmailService emailService,
+                                    TenantEmailSettingsService tenantEmailSettings) {
         this.templateRepo = templateRepo;
         this.apptRepo = apptRepo;
+        this.deliveryRepo = deliveryRepo;
+        this.tenantRepo = tenantRepo;
         this.emailService = emailService;
+        this.tenantEmailSettings = tenantEmailSettings;
     }
 
-    /**
-     * Periodically evaluate all upcoming appointments against active reminder templates.
-     * Fixed rate: Every 30 seconds.
-     */
-    @Scheduled(fixedRate = 30000)
-    @org.springframework.transaction.annotation.Transactional
+    /** Run once a minute. Each tenant's appointments are interpreted in its configured timezone. */
+    @Scheduled(fixedDelay = 60000)
+    @Transactional
     public int checkAndSendReminders() {
-        return checkAndSendTemplates(templateRepo.findAll());
+        List<ReminderTemplate> allTemplates = templateRepo.findAll();
+        Map<UUID, List<ReminderTemplate>> byTenant = allTemplates.stream()
+                .filter(ReminderTemplate::isActive)
+                .collect(Collectors.groupingBy(ReminderTemplate::getTenantId));
+        int processed = 0;
+        for (Map.Entry<UUID, List<ReminderTemplate>> entry : byTenant.entrySet()) {
+            Tenant tenant = tenantRepo.findById(entry.getKey()).orElse(null);
+            if (tenant != null) {
+                List<ReminderTemplate> eligible = tenantEmailSettings.isEnabled(tenant.getId())
+                        ? entry.getValue()
+                        : entry.getValue().stream().filter(t -> !"EMAIL".equalsIgnoreCase(t.getChannel())).toList();
+                processed += processTenant(tenant, eligible);
+            }
+        }
+        return processed;
     }
 
-    /**
-     * Manual trigger scoped to a single tenant.
-     */
-    @org.springframework.transaction.annotation.Transactional
+    /** Manual trigger remains tenant-scoped. */
+    @Transactional
     public int checkAndSendRemindersForTenant(UUID tenantId) {
-        return checkAndSendTemplates(templateRepo.findByTenantId(tenantId));
+        Tenant tenant = tenantRepo.findById(tenantId).orElse(null);
+        if (tenant == null) return 0;
+        List<ReminderTemplate> eligible = templateRepo.findByTenantId(tenantId).stream()
+                .filter(ReminderTemplate::isActive)
+                .filter(t -> tenantEmailSettings.isEnabled(tenantId) || !"EMAIL".equalsIgnoreCase(t.getChannel()))
+                .toList();
+        return processTenant(tenant, eligible);
     }
 
-    private int checkAndSendTemplates(List<ReminderTemplate> templates) {
-        if (templates.isEmpty()) {
-            return 0;
-        }
+    private int processTenant(Tenant tenant, List<ReminderTemplate> templates) {
+        if (templates.isEmpty()) return 0;
+        ZoneId zone = resolveZone(tenant.getTimezone());
+        ZonedDateTime nowZoned = ZonedDateTime.now(zone);
+        Instant now = nowZoned.toInstant();
+        int maxLeadDays = templates.stream().mapToInt(t -> Math.max(1, (calculateLeadMinutes(t) / 1440) + 1)).max().orElse(1);
+        LocalDate from = nowZoned.toLocalDate();
+        LocalDate to = from.plusDays(Math.min(maxLeadDays + 1L, 3650L));
+        List<Appointment> appointments = apptRepo.findByDateRange(tenant.getId(), from, to);
 
-        int sentCount = 0;
-        LocalDateTime now = LocalDateTime.now();
+        // Templates sharing a name/channel are language variants. Pick exactly one language
+        // per customer: preferred language first, English only as a true fallback.
+        Map<String, List<ReminderTemplate>> variants = templates.stream()
+                .filter(t -> "EMAIL".equalsIgnoreCase(t.getChannel()) || "SMS".equalsIgnoreCase(t.getChannel()))
+                .collect(Collectors.groupingBy(t -> t.getChannel().toUpperCase(Locale.ROOT) + "|" + t.getName()));
 
-        for (ReminderTemplate template : templates) {
-            if (!template.isActive()) {
-                continue;
-            }
+        int processed = 0;
+        for (Appointment appointment : appointments) {
+            if (appointment.getDeletedAt() != null || appointment.getVisitStatus() == null || appointment.getVisitStatus().isTerminal()) continue;
+            Customer customer = appointment.getCustomer();
+            if (customer == null) continue;
+            LocalDateTime appointmentLocal = LocalDateTime.of(appointment.getApptDate(), appointment.getStartTime());
+            Instant appointmentInstant = appointmentLocal.atZone(zone).toInstant();
+            if (!appointmentInstant.isAfter(now)) continue; // never send a reminder after the appointment begins
 
-            int leadMinutes = calculateLeadMinutes(template.getTimingValue(), template.getTimingUnit());
-            // Evaluate appointments starting within a 15-minute window around (now + leadMinutes)
-            // or past due appointments that haven't been sent yet within today
-            LocalDateTime targetTime = now.plusMinutes(leadMinutes);
-            LocalDate targetDate = targetTime.toLocalDate();
+            for (List<ReminderTemplate> group : variants.values()) {
+                String preferred = customer.getPreferredLanguage() == null || customer.getPreferredLanguage().isBlank()
+                        ? "en" : customer.getPreferredLanguage().toLowerCase(Locale.ROOT);
+                ReminderTemplate selected = group.stream()
+                        .filter(t -> preferred.equalsIgnoreCase(t.getLanguageCode()))
+                        .findFirst()
+                        .orElseGet(() -> group.stream().filter(t -> "en".equalsIgnoreCase(t.getLanguageCode())).findFirst().orElse(null));
+                if (selected == null) continue;
 
-            List<Appointment> candidateAppts = apptRepo.findByDateRange(template.getTenantId(), LocalDate.now(), LocalDate.now().plusDays(7));
-
-            for (Appointment appt : candidateAppts) {
-                if (appt.getReminderSentAt() != null || appt.getDeletedAt() != null) {
-                    continue;
+                int leadMinutes = calculateLeadMinutes(selected);
+                Instant scheduledAt = appointmentInstant.minus(Duration.ofMinutes(leadMinutes));
+                if (now.isBefore(scheduledAt)) continue;
+                String channel = selected.getChannel().toUpperCase(Locale.ROOT);
+                String recipient;
+                if ("EMAIL".equals(channel)) {
+                    if (!customer.isOptInEmail() || customer.getEmail() == null || customer.getEmail().isBlank()) continue;
+                    recipient = customer.getEmail().trim();
+                } else {
+                    // SMS is intentionally not dispatched until an SMS provider is configured.
+                    // Persist an explicit UNSUPPORTED record instead of falsely marking it sent.
+                    if (!customer.isOptInSms()) continue;
+                    recipient = customer.getPhone() == null ? "" : customer.getPhone().trim();
+                    if (recipient.isBlank()) continue;
                 }
 
-                Customer customer = appt.getCustomer();
-                if (customer == null || customer.getEmail() == null || customer.getEmail().isBlank()) {
-                    continue;
-                }
+                try {
+                    deliveryRepo.insertIfAbsent(tenant.getId(), appointment.getId(), selected.getId(),
+                            channel, recipient, scheduledAt, now);
+                    MessageDelivery delivery = deliveryRepo.findForUpdate(appointment.getId(), selected.getId()).orElse(null);
+                    if (delivery == null || "SENT".equals(delivery.getStatus()) || "UNSUPPORTED".equals(delivery.getStatus())
+                            || delivery.getAttemptCount() >= MAX_ATTEMPTS
+                            || (delivery.getNextAttemptAt() != null && delivery.getNextAttemptAt().isAfter(now))) continue;
 
-                // Check opt-in preference for Email channel
-                if ("EMAIL".equalsIgnoreCase(template.getChannel())) {
-                    if (!customer.isOptInEmail()) {
-                        continue; // Customer opted out of email reminders
+                    if (!"EMAIL".equals(channel)) {
+                        delivery.setStatus("UNSUPPORTED");
+                        delivery.setLastError("SMS provider integration is not configured; no message was sent.");
+                        delivery.setNextAttemptAt(null);
+                        deliveryRepo.save(delivery);
+                        continue;
                     }
-                }
 
-                // Match language preference if specified
-                String prefLang = customer.getPreferredLanguage() != null ? customer.getPreferredLanguage() : "en";
-                if (!prefLang.equalsIgnoreCase(template.getLanguageCode()) && !"en".equalsIgnoreCase(template.getLanguageCode())) {
-                    continue;
-                }
-
-                // Check timing condition: Is appt time <= targetTime (lead time reached)?
-                LocalDateTime apptDateTime = LocalDateTime.of(appt.getApptDate(), appt.getStartTime());
-                long minutesUntilAppt = java.time.Duration.between(now, apptDateTime).toMinutes();
-
-                // Trigger if minutesUntilAppt is within leadMinutes range (e.g. <= 60 minutes for 1-hour lead time)
-                if (minutesUntilAppt <= leadMinutes && minutesUntilAppt >= -30) {
-                    try {
-                        dispatchReminder(template, appt, customer);
-                        appt.setReminderSentAt(Instant.now());
-                        apptRepo.save(appt);
-                        sentCount++;
-                        log.info("[ReminderScheduler] Successfully dispatched {} reminder for appointment #{} to {}",
-                                template.getChannel(), appt.getId(), customer.getEmail());
-                    } catch (Exception e) {
-                        log.error("[ReminderScheduler] Failed to dispatch reminder for appointment #{}: {}", appt.getId(), e.getMessage(), e);
+                    boolean accepted = emailService.sendReminderEmail(tenant.getId(), recipient,
+                            safeName(customer.getFirstName(), customer.getLastName()),
+                            render(selected.getSubject() == null || selected.getSubject().isBlank()
+                                    ? "Appointment Reminder" : selected.getSubject(), appointment, customer),
+                            buildHtml(selected, appointment, customer));
+                    delivery.setAttemptCount(delivery.getAttemptCount() + 1);
+                    if (accepted) {
+                        delivery.setStatus("SENT");
+                        delivery.setSentAt(Instant.now());
+                        delivery.setNextAttemptAt(null);
+                        delivery.setLastError(null);
+                        processed++;
+                        log.info("Reminder accepted by email provider for tenant {}, appointment {}, template {}",
+                                tenant.getId(), appointment.getId(), selected.getId());
+                    } else {
+                        delivery.setStatus("FAILED");
+                        delivery.setLastError("Email provider did not accept the message. Check provider configuration and application logs.");
+                        delivery.setNextAttemptAt(Instant.now().plus(retryDelay(delivery.getAttemptCount())));
                     }
+                    deliveryRepo.save(delivery);
+                } catch (DataAccessException e) {
+                    log.error("Unable to persist reminder delivery for appointment {} and template {}: {}",
+                            appointment.getId(), selected.getId(), e.getMessage());
+                } catch (Exception e) {
+                    log.error("Reminder processing failed for appointment {} and template {}: {}",
+                            appointment.getId(), selected.getId(), e.getMessage(), e);
                 }
             }
         }
-
-        return sentCount;
+        return processed;
     }
 
-    private int calculateLeadMinutes(Integer val, String unit) {
-        int v = val != null ? val : 24;
-        String u = unit != null ? unit.toUpperCase() : "HOURS";
-        return switch (u) {
-            case "MINUTES" -> v;
-            case "HOURS"   -> v * 60;
-            case "DAYS"    -> v * 24 * 60;
-            case "WEEKS"   -> v * 7 * 24 * 60;
-            default        -> v * 60;
+    private int calculateLeadMinutes(ReminderTemplate template) {
+        int value = template.getTimingValue() == null ? 24 : template.getTimingValue();
+        if (value <= 0) return 0;
+        String unit = template.getTimingUnit() == null ? "HOURS" : template.getTimingUnit().toUpperCase(Locale.ROOT);
+        long minutes = switch (unit) {
+            case "MINUTES" -> value;
+            case "HOURS" -> (long) value * 60L;
+            case "DAYS" -> (long) value * 1440L;
+            case "WEEKS" -> (long) value * 10080L;
+            default -> (long) value * 60L;
+        };
+        // A ten-year ceiling prevents malformed settings from creating unbounded date scans.
+        return (int) Math.min(minutes, 3650L * 1440L);
+    }
+
+    private Duration retryDelay(int attempt) {
+        return switch (attempt) {
+            case 1 -> Duration.ofMinutes(5);
+            case 2 -> Duration.ofMinutes(15);
+            case 3 -> Duration.ofMinutes(60);
+            default -> Duration.ofHours(6);
         };
     }
 
-    private void dispatchReminder(ReminderTemplate template, Appointment appt, Customer customer) {
-        Map<String, String> placeholders = new HashMap<>();
-        placeholders.put("{customer_name}", customer.getFirstName() + " " + customer.getLastName());
-        placeholders.put("{appointment_date}", appt.getApptDate().format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy")));
-        placeholders.put("{appointment_time}", appt.getStartTime().format(DateTimeFormatter.ofPattern("h:mm a")));
-        placeholders.put("{location_name}", appt.getLocation() != null ? appt.getLocation().getName() : "Our Practice Location");
-        
-        String staffName = "";
-        if (appt.getStaffResource() != null) {
-            staffName = appt.getStaffResource().getFirstName() + " " + appt.getStaffResource().getLastName();
-        } else if (appt.getStaff() != null) {
-            staffName = appt.getStaff().getFirstName() + " " + appt.getStaff().getLastName();
-        } else if (appt.getResource() != null) {
-            staffName = appt.getResource().getName();
-        }
-        placeholders.put("{staff_name}", staffName);
-
-        String subject = replacePlaceholders(
-                template.getSubject() != null ? template.getSubject() : "Appointment Reminder",
-                placeholders
-        );
-        String body = replacePlaceholders(template.getBody(), placeholders);
-
-        if ("EMAIL".equalsIgnoreCase(template.getChannel())) {
-            emailService.sendWithResend(
-                    null, // uses default or system Resend key
-                    null,
-                    "Your Own CRM Reminders",
-                    customer.getEmail(),
-                    customer.getFirstName() + " " + customer.getLastName(),
-                    subject,
-                    formatHtmlEmail(customer.getFirstName(), subject, body)
-            );
+    private ZoneId resolveZone(String timezone) {
+        if (timezone == null || timezone.isBlank()) return ZoneId.of("UTC");
+        try { return ZoneId.of(timezone); }
+        catch (DateTimeException ex) {
+            log.warn("Invalid tenant timezone '{}'; falling back to UTC", timezone);
+            return ZoneId.of("UTC");
         }
     }
 
-    private String replacePlaceholders(String text, Map<String, String> map) {
-        if (text == null) return "";
-        String res = text;
-        for (Map.Entry<String, String> entry : map.entrySet()) {
-            res = res.replace(entry.getKey(), entry.getValue());
-        }
-        return res;
+    private String safeName(String first, String last) {
+        return ((first == null ? "" : first) + " " + (last == null ? "" : last)).trim();
     }
 
-    private String formatHtmlEmail(String name, String subject, String body) {
+    private String buildHtml(ReminderTemplate template, Appointment appointment, Customer customer) {
+        String subject = render(template.getSubject() == null ? "Appointment Reminder" : template.getSubject(), appointment, customer);
+        String body = render(template.getBody(), appointment, customer);
         return """
             <div style="font-family:Arial,sans-serif;max-width:550px;margin:0 auto;color:#2a2a2a;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
-              <div style="background:#1a4a3a;padding:20px 24px;color:#ffffff;">
-                <h2 style="margin:0;font-size:20px;">%s</h2>
-              </div>
-              <div style="padding:24px;background:#ffffff;line-height:1.6;">
-                <div style="white-space:pre-line;font-size:15px;color:#334155;">%s</div>
-              </div>
-              <div style="background:#f8fafc;padding:14px 24px;font-size:12px;color:#64748b;text-align:center;border-top:1px solid #e2e8f0;">
-                Sent automatically by Your Own CRM Reminder System
-              </div>
+              <div style="background:#1a4a3a;padding:20px 24px;color:#ffffff;"><h2 style="margin:0;font-size:20px;">%s</h2></div>
+              <div style="padding:24px;background:#ffffff;line-height:1.6;"><div style="white-space:pre-line;font-size:15px;color:#334155;">%s</div></div>
+              <div style="background:#f8fafc;padding:14px 24px;font-size:12px;color:#64748b;text-align:center;border-top:1px solid #e2e8f0;">Sent automatically by Your Own CRM</div>
             </div>
-            """.formatted(subject, body);
+            """.formatted(escapeHtml(subject), escapeHtml(body));
+    }
+
+    private String render(String source, Appointment appointment, Customer customer) {
+        if (source == null) return "";
+        Map<String, String> values = new HashMap<>();
+        values.put("{customer_name}", safeName(customer.getFirstName(), customer.getLastName()));
+        values.put("{appointment_date}", appointment.getApptDate().format(DATE_FORMAT));
+        values.put("{appointment_time}", appointment.getStartTime().format(TIME_FORMAT));
+        values.put("{location_name}", appointment.getLocation() == null ? "Our Practice Location" : appointment.getLocation().getName());
+        String staff = "";
+        if (appointment.getStaffResource() != null) staff = safeName(appointment.getStaffResource().getFirstName(), appointment.getStaffResource().getLastName());
+        else if (appointment.getStaff() != null) staff = safeName(appointment.getStaff().getFirstName(), appointment.getStaff().getLastName());
+        else if (appointment.getResource() != null) staff = appointment.getResource().getName();
+        values.put("{staff_name}", staff);
+        String result = source;
+        for (Map.Entry<String, String> value : values.entrySet()) result = result.replace(value.getKey(), value.getValue());
+        return result;
+    }
+
+    private String escapeHtml(String value) {
+        if (value == null) return "";
+        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\"", "&quot;").replace("'", "&#39;");
     }
 }

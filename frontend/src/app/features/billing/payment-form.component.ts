@@ -1,4 +1,4 @@
-import { Component, OnInit, signal } from "@angular/core";
+import { Component, OnInit, OnDestroy, signal } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { MatSnackBar, MatSnackBarModule } from "@angular/material/snack-bar";
@@ -44,9 +44,11 @@ interface Payment {
       <div class="filters" style="flex-wrap:wrap;gap:10px;">
         <input class="form-control" [(ngModel)]="search"
                placeholder="🔍 Search patient, invoice, ref…" style="width:220px;"/>
-        <select class="form-control" [(ngModel)]="methodFilter" style="width:140px;">
+        <select class="form-control" [(ngModel)]="methodFilter" style="width:170px;">
           <option value="">All Methods</option>
-          <option value="CARD">Card</option>
+          <option value="CARD">Card (External)</option>
+          <option value="STRIPE_ONLINE">Stripe – Online</option>
+          <option value="STRIPE_TERMINAL">Stripe – Terminal</option>
           <option value="CASH">Cash</option>
           <option value="CHECK">Check</option>
           <option value="TRANSFER">Online/ACH</option>
@@ -82,7 +84,7 @@ interface Payment {
           <thead>
             <tr>
               <th>Payment #</th><th>Customer</th><th>Invoice(s)</th>
-              <th>Date</th><th>Method</th><th>Amount</th><th>Reference</th><th>Actions</th>
+              <th>Date</th><th>Method</th><th style="text-align:right;">Amount</th><th>Reference</th><th>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -96,10 +98,10 @@ interface Payment {
                 <td style="font-size:12px;color:var(--ink-light);">{{ p.paymentDate | date:"mediumDate" }}</td>
                 <td>
                   <span class="method-pill" [ngClass]="methodClass(p.method)">
-                    {{ p.method }}
+                    {{ methodLabel(p.method) }}
                   </span>
                 </td>
-                <td style="font-weight:700;">{{ p.amount | currency }}</td>
+                <td style="font-weight:700;text-align:right;">{{ p.amount | currency }}</td>
                 <td style="font-size:12px;color:var(--ink-light);">
                   {{ p.reference || "—" }}
                 </td>
@@ -192,8 +194,12 @@ interface Payment {
               </div>
               <div class="form-group">
                 <label class="form-label">Payment Method</label>
-                <select class="form-control" [(ngModel)]="addMethod">
-                  <option value="CARD">Credit/Debit Card</option>
+                <select class="form-control" [(ngModel)]="addMethod" (ngModelChange)="onAddMethodChange($event)">
+                  <option value="CARD">Credit/Debit Card (External)</option>
+                  @if (stripePaymentsEnabled()) {
+                    <option value="STRIPE_ONLINE">Stripe – Online</option>
+                    <option value="STRIPE_TERMINAL">Stripe – Terminal</option>
+                  }
                   <option value="CASH">Cash</option>
                   <option value="CHECK">Check</option>
                   <option value="TRANSFER">Online / ACH</option>
@@ -202,8 +208,13 @@ interface Payment {
               </div>
               <div class="form-group">
                 <label class="form-label">Reference / Card Last 4</label>
-                <input class="form-control" [(ngModel)]="addRef"
-                       placeholder="e.g. 4242 / Check #101"/>
+                @if (isStripeMethod()) {
+                  <input class="form-control" [value]="stripeVerifiedRef() || 'Auto-filled from verified Stripe transaction'"
+                         readonly style="background:var(--stone);color:var(--ink-light);"/>
+                } @else {
+                  <input class="form-control" [(ngModel)]="addRef"
+                         placeholder="e.g. 4242 / Check #101"/>
+                }
               </div>
             </div>
             <div style="display:flex;flex-direction:column;gap:12px;margin-top:12px;">
@@ -268,16 +279,80 @@ interface Payment {
                         placeholder="Optional payment notes…"></textarea>
             </div>
 
+            @if (isStripeMethod()) {
+              <div style="margin-top:14px;padding:14px;background:var(--stone);border-radius:var(--radius);border:1px solid var(--stone-mid);">
+                @if (stripeStatus() && (!stripeStatus().enabled || !stripeStatus().authenticated)) {
+                  <div class="error-alert">
+                    Stripe payments are not ready. Enable Stripe and authenticate credentials under
+                    <strong>Settings → Payment Settings</strong> before collecting via Stripe.
+                  </div>
+                } @else if (addMethod === 'STRIPE_ONLINE') {
+                  <div style="font-size:13px;font-weight:600;margin-bottom:6px;">Stripe – Online Card Entry</div>
+                  <div style="font-size:12px;color:var(--ink-light);margin-bottom:10px;">
+                    Creates a PaymentIntent using this business's Stripe account and verifies payment completion before recording in CRM.
+                  </div>
+                  @if (stripeOnlineReady()) {
+                    <div id="add-payment-stripe-element" style="padding:10px;background:#fff;border:1px solid var(--stone-mid);border-radius:6px;"></div>
+                  }
+                } @else if (addMethod === 'STRIPE_TERMINAL') {
+                  <div style="font-size:13px;font-weight:600;margin-bottom:6px;">Stripe – Terminal Reader</div>
+                  <div class="g2" style="align-items:end;margin-bottom:8px;">
+                    <div class="form-group" style="margin:0;">
+                      <label class="form-label">Registered Reader</label>
+                      <select class="form-control" [(ngModel)]="selectedReaderId" [disabled]="terminalWaiting()">
+                        <option value="">— Select reader —</option>
+                        @for (r of terminalReaders(); track r.id) {
+                          <option [value]="r.id">{{ r.label }} ({{ r.deviceType || 'Reader' }} · {{ r.status || 'unknown' }})</option>
+                        }
+                      </select>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                      <label class="form-label">Or Enter Reader ID</label>
+                      <input class="form-control" [(ngModel)]="selectedReaderId" placeholder="tmr_..." [disabled]="terminalWaiting()"/>
+                    </div>
+                  </div>
+                  @if (terminalStatusMsg()) {
+                    <div style="padding:10px 12px;background:#eef7ee;border:1px solid #b8dfba;border-radius:6px;font-size:12px;color:#1b5e20;">
+                      {{ terminalStatusMsg() }}
+                    </div>
+                  }
+                }
+              </div>
+            }
+
             @if (addError()) {
               <div class="error-alert" style="margin-top:12px;">{{ addError() }}</div>
             }
           </div>
           <div class="modal-footer">
-            <button class="btn btn-ghost" (click)="showAdd.set(false)">Cancel</button>
-            <button class="btn btn-primary" (click)="saveAddPayment()"
-                    [disabled]="addSaving()">
-              {{ addSaving() ? "Saving…" : "Save Payment" }}
-            </button>
+            <button class="btn btn-ghost" (click)="closeAddModal()">Cancel</button>
+            @if (addMethod === 'STRIPE_ONLINE') {
+              @if (!stripeOnlineReady()) {
+                <button class="btn btn-primary" (click)="prepareStripeOnline()"
+                        [disabled]="addSaving() || !isStripeReady()">
+                  {{ addSaving() ? "Preparing…" : "Open Stripe Card Form" }}
+                </button>
+              } @else {
+                <button class="btn btn-primary" (click)="confirmStripeOnline()"
+                        [disabled]="addSaving()">
+                  {{ addSaving() ? "Verifying…" : "Pay & Verify with Stripe" }}
+                </button>
+              }
+            } @else if (addMethod === 'STRIPE_TERMINAL') {
+              @if (terminalWaiting()) {
+                <button class="btn btn-outline" (click)="stopTerminalPolling()">Stop Waiting</button>
+              } @else {
+                <button class="btn btn-primary" (click)="startStripeTerminal()"
+                        [disabled]="addSaving() || !isStripeReady()">
+                  {{ addSaving() ? "Sending…" : "Send to Terminal Reader" }}
+                </button>
+              }
+            } @else {
+              <button class="btn btn-primary" (click)="saveAddPayment()"
+                      [disabled]="addSaving()">
+                {{ addSaving() ? "Saving…" : "Save Payment" }}
+              </button>
+            }
           </div>
         </div>
       </div>
@@ -452,8 +527,10 @@ interface Payment {
   `,
   styles: [`
     .method-pill { display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600; }
-    .pill-CARD     { background:#ddeefb;color:#1a5c8a; }
-    .pill-CASH     { background:#d4f0e0;color:#1a7a45; }
+    .pill-CARD            { background:#ddeefb;color:#1a5c8a; }
+    .pill-STRIPE_ONLINE   { background:#e0e7ff;color:#3730a3; }
+    .pill-STRIPE_TERMINAL { background:#ede9fe;color:#5b21b6; }
+    .pill-CASH            { background:#d4f0e0;color:#1a7a45; }
     .pill-CHECK    { background:#fef0d8;color:#9a5e0a; }
     .pill-TRANSFER { background:#f0e6fb;color:#6c3483; }
     .pill-OTHER    { background:var(--stone-mid);color:var(--ink-mid); }
@@ -468,7 +545,7 @@ interface Payment {
     .screen-footer { margin-top:14px;padding:12px 16px;background:#fff;border-radius:var(--radius-lg);border:1px solid var(--stone-mid);display:flex;justify-content:flex-end;align-items:center;gap:10px; }
   `]
 })
-export class PaymentFormComponent implements OnInit {
+export class PaymentFormComponent implements OnInit, OnDestroy {
   payments      = signal<Payment[]>([]);
   allInvoices   = signal<Invoice[]>([]);
   allResources  = signal<Resource[]>([]);
@@ -500,6 +577,21 @@ export class PaymentFormComponent implements OnInit {
   addDiscountCode   = "";
   addDiscountType: "NONE" | "FLAT" | "PCT" = "NONE";
   addDiscountValue  = 0;
+
+  // Stripe Online & Terminal inside Add Payment
+  stripeStatus      = signal<any>(null);
+  stripeOnlineReady = signal(false);
+  stripeVerifiedRef = signal("");
+  terminalReaders   = signal<any[]>([]);
+  selectedReaderId  = "";
+  terminalWaiting   = signal(false);
+  terminalStatusMsg = signal("");
+  private stripeClient: any = null;
+  private stripeElements: any = null;
+  private stripePaymentEl: any = null;
+  private stripeIntentId = "";
+  private terminalPollTimer: any = null;
+  private stripeScriptEl?: HTMLScriptElement;
 
   // Invoice picker
   showPicker    = signal(false);
@@ -547,6 +639,7 @@ export class PaymentFormComponent implements OnInit {
       next: dcs => this.discountCodes.set(dcs || []),
       error: () => this.discountCodes.set([])
     });
+    this.loadStripeStatus();
   }
 
   loadPayments() {
@@ -595,6 +688,18 @@ export class PaymentFormComponent implements OnInit {
   selectStaff(name: string) { this.staffSearch = name; this.showStaffDrop.set(false); }
 
   methodClass(m: string): string { return `method-pill pill-${m}`; }
+
+  methodLabel(m: string): string {
+    switch (m) {
+      case "CARD": return "Credit/Debit Card (External)";
+      case "STRIPE_ONLINE": return "Stripe – Online";
+      case "STRIPE_TERMINAL": return "Stripe – Terminal";
+      case "CASH": return "Cash";
+      case "CHECK": return "Check";
+      case "TRANSFER": return "Online / ACH";
+      default: return m;
+    }
+  }
 
   invServices(inv: Invoice): string {
     if (!inv.lineItems?.length) return "—";
@@ -768,6 +873,7 @@ export class PaymentFormComponent implements OnInit {
 
   // ── Add payment ───────────────────────────────────────────────
   openAddPayment() {
+    this.resetStripeUi();
     this.selectedCust.set(null);
     this.addCustSearch = "";
     this.selectedInvIds.clear();
@@ -782,10 +888,259 @@ export class PaymentFormComponent implements OnInit {
     this.addDiscountValue  = 0;
     this.addError.set("");
     this.billSvc.getInvoices().subscribe(inv => this.allInvoices.set(inv));
+    this.loadStripeStatus();
     this.showAdd.set(true);
   }
 
+  private loadStripeStatus() {
+    this.billSvc.getStripeConnectStatus().subscribe({
+      next: s => {
+        this.stripeStatus.set(s);
+        if (!s?.enabled && this.isStripeMethod()) {
+          this.addMethod = "CARD";
+          this.resetStripeUi();
+        }
+      },
+      error: () => {
+        this.stripeStatus.set({ enabled: false, authenticated: false });
+        if (this.isStripeMethod()) {
+          this.addMethod = "CARD";
+          this.resetStripeUi();
+        }
+      }
+    });
+  }
+
+  closeAddModal() {
+    this.resetStripeUi();
+    this.showAdd.set(false);
+  }
+
+  ngOnDestroy() {
+    this.resetStripeUi();
+  }
+
+  isStripeMethod(): boolean {
+    return this.addMethod === "STRIPE_ONLINE" || this.addMethod === "STRIPE_TERMINAL";
+  }
+
+  stripePaymentsEnabled(): boolean {
+    return this.stripeStatus()?.enabled === true;
+  }
+
+  isStripeReady(): boolean {
+    const s = this.stripeStatus();
+    return !!(s && s.enabled === true && s.authenticated === true);
+  }
+
+  onAddMethodChange(method: string) {
+    this.resetStripeUi();
+    this.addError.set("");
+    if (method === "STRIPE_TERMINAL" && this.isStripeReady()) {
+      this.billSvc.getStripeTerminalReaders().subscribe({
+        next: list => {
+          this.terminalReaders.set(list || []);
+          if (list?.length && !this.selectedReaderId) {
+            const online = list.find(r => r.status === "online");
+            this.selectedReaderId = (online ?? list[0]).id;
+          }
+        },
+        error: () => this.terminalReaders.set([])
+      });
+    }
+  }
+
+  private validateStripeAmountAndInvoices(): number | null {
+    if (!this.selectedCust()?.id) { this.addError.set("Select a customer."); return null; }
+    if (this.selectedInvIds.size === 0) { this.addError.set("Select at least one invoice to link."); return null; }
+    if (!this.isStripeReady()) { this.addError.set("Enable and authenticate Stripe under Settings → Payment Settings first."); return null; }
+    const paid = Number(this.addAmount ?? 0);
+    if (!Number.isFinite(paid) || paid <= 0) {
+      this.addError.set("Stripe payment amount must be greater than $0.00.");
+      return null;
+    }
+    return paid;
+  }
+
+  private buildStripeIntentPayload(paid: number, readerId?: string) {
+    return {
+      invoiceIds:     Array.from(this.selectedInvIds),
+      amount:         paid,
+      readerId,
+      discountCodeId: this.addDiscountCodeId,
+      discountCode:   this.addDiscountCode || null,
+      discountType:   this.addDiscountType,
+      discountValue:  this.addDiscountType === "NONE" ? 0 : Number(this.addDiscountValue || 0),
+    };
+  }
+
+  prepareStripeOnline() {
+    this.addError.set("");
+    const paid = this.validateStripeAmountAndInvoices();
+    if (paid == null) return;
+
+    this.addSaving.set(true);
+    this.billSvc.createStripeOnlineIntent(this.buildStripeIntentPayload(paid)).subscribe({
+      next: async res => {
+        try {
+          await this.loadStripeJs();
+          const StripeFn = (window as any).Stripe;
+          if (!StripeFn) throw new Error("Stripe.js failed to load.");
+          this.stripeIntentId = res.paymentIntentId;
+          this.stripeClient = StripeFn(res.publishableKey);
+          this.stripeElements = this.stripeClient.elements({ clientSecret: res.clientSecret });
+          this.stripePaymentEl = this.stripeElements.create("payment");
+          this.stripeOnlineReady.set(true);
+          setTimeout(() => this.stripePaymentEl?.mount("#add-payment-stripe-element"), 0);
+        } catch (err: any) {
+          this.addError.set(err?.message ?? "Unable to initialize Stripe card form.");
+        }
+        this.addSaving.set(false);
+      },
+      error: e => {
+        this.addSaving.set(false);
+        this.addError.set(e.error?.message ?? "Could not create Stripe PaymentIntent.");
+      }
+    });
+  }
+
+  async confirmStripeOnline() {
+    if (!this.stripeClient || !this.stripeElements || !this.stripeIntentId) return;
+    this.addSaving.set(true);
+    this.addError.set("");
+    try {
+      const result = await this.stripeClient.confirmPayment({
+        elements: this.stripeElements,
+        redirect: "if_required",
+      });
+      if (result.error) {
+        this.addSaving.set(false);
+        this.addError.set(result.error.message ?? "Stripe payment failed. Payment was not recorded.");
+        return;
+      }
+      this.verifyStripeIntent(this.stripeIntentId, true);
+    } catch (err: any) {
+      this.addSaving.set(false);
+      this.addError.set(err?.message ?? "Stripe payment failed. Payment was not recorded.");
+    }
+  }
+
+  startStripeTerminal() {
+    this.addError.set("");
+    const paid = this.validateStripeAmountAndInvoices();
+    if (paid == null) return;
+    const readerId = (this.selectedReaderId || "").trim();
+    if (!readerId) { this.addError.set("Select or enter a Stripe Terminal reader ID."); return; }
+
+    this.addSaving.set(true);
+    this.billSvc.startStripeTerminalPayment(this.buildStripeIntentPayload(paid, readerId)).subscribe({
+      next: res => {
+        this.addSaving.set(false);
+        this.stripeIntentId = res.paymentIntentId;
+        this.terminalWaiting.set(true);
+        this.terminalStatusMsg.set(`Payment sent to reader ${readerId} (${res.readerActionStatus}). Waiting for customer card tap/insert…`);
+        this.pollTerminalVerification();
+      },
+      error: e => {
+        this.addSaving.set(false);
+        this.addError.set(e.error?.message ?? "Could not send payment to Terminal reader.");
+      }
+    });
+  }
+
+  private pollTerminalVerification() {
+    this.stopTerminalPollingOnly();
+    let attempts = 0;
+    this.terminalPollTimer = setInterval(() => {
+      attempts++;
+      if (!this.terminalWaiting() || !this.stripeIntentId || attempts > 60) {
+        if (attempts > 60 && this.terminalWaiting()) {
+          this.stopTerminalPolling();
+          this.addError.set("Timed out waiting for Terminal reader confirmation. Payment was not recorded.");
+        }
+        return;
+      }
+      this.verifyStripeIntent(this.stripeIntentId, false);
+    }, 2000);
+  }
+
+  private verifyStripeIntent(intentId: string, singleShot: boolean) {
+    this.billSvc.verifyStripePayment(intentId).subscribe({
+      next: res => {
+        if (res?.verified === true) {
+          this.stopTerminalPollingOnly();
+          this.terminalWaiting.set(false);
+          this.addSaving.set(false);
+          this.stripeVerifiedRef.set(res.transactionId ?? intentId);
+          this.showAdd.set(false);
+          this.resetStripeUi();
+          this.snack.open(`Stripe payment verified (${res.transactionId}).`, "×", { duration: 3500 });
+          this.loadPayments();
+          this.billSvc.getInvoices().subscribe(inv => this.allInvoices.set(inv));
+          return;
+        }
+        if (singleShot) {
+          this.addSaving.set(false);
+          this.addError.set(res?.failureMessage ?? `Stripe payment status is "${res?.status ?? "incomplete"}". Payment was not recorded.`);
+        } else if (res?.failureMessage || res?.status === "canceled") {
+          this.stopTerminalPolling();
+          this.addError.set(res?.failureMessage ?? "Terminal payment was canceled or declined. Payment was not recorded.");
+        }
+      },
+      error: e => {
+        if (singleShot) {
+          this.addSaving.set(false);
+          this.addError.set(e.error?.message ?? "Unable to verify Stripe payment.");
+        }
+      }
+    });
+  }
+
+  stopTerminalPolling() {
+    this.stopTerminalPollingOnly();
+    this.terminalWaiting.set(false);
+    this.terminalStatusMsg.set("");
+  }
+
+  private stopTerminalPollingOnly() {
+    if (this.terminalPollTimer) {
+      clearInterval(this.terminalPollTimer);
+      this.terminalPollTimer = null;
+    }
+  }
+
+  private resetStripeUi() {
+    this.stopTerminalPollingOnly();
+    this.terminalWaiting.set(false);
+    this.terminalStatusMsg.set("");
+    this.stripeOnlineReady.set(false);
+    this.stripeVerifiedRef.set("");
+    this.stripeIntentId = "";
+    this.stripeClient = null;
+    this.stripeElements = null;
+    try { this.stripePaymentEl?.unmount(); } catch {}
+    this.stripePaymentEl = null;
+  }
+
+  private loadStripeJs(): Promise<void> {
+    if ((window as any).Stripe) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      if (this.stripeScriptEl) { resolve(); return; }
+      const s = document.createElement("script");
+      s.src = "https://js.stripe.com/v3/";
+      s.async = true;
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error("Could not load Stripe.js."));
+      document.head.appendChild(s);
+      this.stripeScriptEl = s;
+    });
+  }
+
   saveAddPayment() {
+    if (this.isStripeMethod()) {
+      this.addError.set("Use the Stripe payment controls above to process and verify Stripe payments.");
+      return;
+    }
     if (!this.selectedCust()?.id) {
       this.addError.set("Select a customer."); return;
     }

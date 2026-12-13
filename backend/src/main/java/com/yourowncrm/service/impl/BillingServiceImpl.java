@@ -8,6 +8,7 @@ import com.yourowncrm.exception.BusinessException;
 import com.yourowncrm.exception.ResourceNotFoundException;
 import com.yourowncrm.model.*;
 import com.yourowncrm.model.enums.InvoiceStatus;
+import com.yourowncrm.model.enums.PaymentMethod;
 import com.yourowncrm.repository.*;
 import com.yourowncrm.repository.ApptChargeRepository;
 import com.yourowncrm.service.BillingService;
@@ -302,6 +303,10 @@ public class BillingServiceImpl implements BillingService {
     @Override
     @Transactional
     public void postPayment(UUID tenantId, PaymentRequest req, Long userId) {
+        if ((req.getMethod() == PaymentMethod.STRIPE_ONLINE || req.getMethod() == PaymentMethod.STRIPE_TERMINAL)
+                && !req.isStripeVerified()) {
+            throw new BusinessException("Stripe payments must be verified directly with Stripe and cannot be recorded manually.");
+        }
         ResolvedDiscount payDiscount = resolveDiscount(
                 tenantId, req.getDiscountCodeId(), req.getDiscountCode(),
                 req.getDiscountType(), req.getDiscountValue());

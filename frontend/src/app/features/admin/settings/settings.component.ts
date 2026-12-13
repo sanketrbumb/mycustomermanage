@@ -1,13 +1,14 @@
 import { Component, OnInit, signal, computed } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
-import { RouterLink } from "@angular/router";
+import { ActivatedRoute, RouterLink } from "@angular/router";
 import { HttpClient } from "@angular/common/http";
 import { MatSnackBar, MatSnackBarModule } from "@angular/material/snack-bar";
 import { environment } from "../../../../environments/environment";
 import { AuthService } from "../../../core/services/auth.service";
 import { NavLabelService } from "../../../core/services/nav-label.service";
 import { AdminService } from "../../../core/services/admin.service";
+import { BillingService } from "../../../core/services/billing.service";
 import { ExternalProvider, ReminderTemplate, SupportedLanguage } from "../../../shared/models/admin.model";
 
 /** All customisable nav routes with built-in defaults */
@@ -54,11 +55,19 @@ const NAV_DEFAULTS = [
           </button>
         }
         <button class="tab-btn" [class.active]="tab() === 'providers'" (click)="openProvidersTab()">
-          ✉️ Email/SMS Providers
+          💬 SMS Provider
         </button>
-        <button class="tab-btn" [class.active]="tab() === 'templates'" (click)="openTemplatesTab()">
-          📋 Reminder Templates
+        <button class="tab-btn" [class.active]="tab() === 'email'" (click)="openEmailSettingsTab()">
+          📧 Email Notifications
         </button>
+        <button class="tab-btn" [class.active]="tab() === 'payments'" (click)="openStripeSettingsTab()">
+          💳 Payment Settings
+        </button>
+        @if (emailNotificationsEnabled() && emailSettingLoaded() && !emailSettingDirty()) {
+          <button class="tab-btn" [class.active]="tab() === 'emailTemplates'" (click)="openEmailTemplatesTab()">
+            📝 Reminder Templates
+          </button>
+        }
       </div>
 
       <!-- ── Tab: General ─────────────────────────────────────────────── -->
@@ -175,88 +184,105 @@ const NAV_DEFAULTS = [
         </div>
       }
 
+      <!-- ── Tab: Tenant-owned Stripe payment settings ───────────────────── -->
+      @if (tab() === 'payments') {
+        <div class="card" style="padding:24px;margin-top:16px;">
+          <h4 class="sect">💳 Your business Stripe account</h4>
+          <p style="font-size:13px;color:var(--ink-light);margin-bottom:18px;">
+            Enter API credentials issued by this business's Stripe account. Credentials are encrypted before they are stored and are never displayed again after saving.
+          </p>
+          @if (stripeSettingsLoaded()) {
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:16px;background:var(--stone);border-radius:var(--radius);">
+              <div>
+                <div style="font-weight:600;font-size:14px;">Enable Stripe payments</div>
+                <div style="font-size:12px;color:var(--ink-light);margin-top:4px;">Payments are processed directly in this business's Stripe account.</div>
+              </div>
+              <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+                <input type="checkbox" [ngModel]="stripeEnabledDraft()" (ngModelChange)="setStripeEnabledDraft($event)"/>
+                {{ stripeEnabledDraft() ? 'Enabled' : 'Disabled' }}
+              </label>
+            </div>
+            <div style="display:flex;justify-content:flex-end;margin-top:12px;">
+              <button class="btn btn-primary" (click)="saveStripeSettings()" [disabled]="!stripeSettingsDirty() || savingStripeSettings()">
+                {{ savingStripeSettings() ? 'Saving…' : 'Save Payment Settings' }}
+              </button>
+            </div>
+            <div style="margin-top:22px;border-top:1px solid var(--stone-mid);padding-top:20px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                <div>
+                  <h4 class="sect" style="margin:0 0 5px;">Stripe credentials</h4>
+                  <div style="font-size:12px;color:var(--ink-light);">{{ stripeCredentialsConfigured() ? 'Credentials saved. Secret values are hidden.' : 'No Stripe credentials have been saved.' }}</div>
+                </div>
+                <span style="font-size:12px;font-weight:700;padding:5px 10px;border-radius:20px;background:{{ stripeAuthenticated() ? 'var(--jade-mist)' : 'var(--stone)' }};color:{{ stripeAuthenticated() ? 'var(--jade)' : 'var(--ink-light)' }};">
+                  {{ stripeAuthenticated() ? 'Authenticated' : 'Not authenticated' }}
+                </span>
+              </div>
+              @if (stripeCredentialsConfigured()) {
+                <div style="font-size:13px;margin-top:12px;line-height:1.8;">
+                  <div>Stripe account: <strong>{{ stripeAccountId() || 'Verified' }}</strong></div>
+                  <div>Mode: <strong>{{ stripeKeyMode() }}</strong></div>
+                  <div>Secret key: <strong>••••{{ stripeSecretLast4() }}</strong></div>
+                  <div>Webhook signing secret: <strong>{{ stripeWebhookConfigured() ? 'Saved (hidden)' : 'Not configured' }}</strong></div>
+                  @if (stripeLastAuthenticatedAt()) { <div>Last authentication: <strong>{{ stripeLastAuthenticatedAt() | date:'medium' }}</strong></div> }
+                </div>
+              }
+              <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;">
+                <button class="btn btn-primary" (click)="openStripeCredentialsModal()">{{ stripeCredentialsConfigured() ? 'Replace Stripe Credentials' : 'Enter Stripe Credentials' }}</button>
+                <button class="btn btn-outline btn-sm" (click)="refreshStripeStatus()" [disabled]="loadingStripeStatus()">{{ loadingStripeStatus() ? 'Refreshing…' : 'Refresh status' }}</button>
+              </div>
+              <p style="font-size:12px;color:var(--ink-light);margin-top:12px;">Stripe keys are encrypted at rest. The application never sends saved secret values back to the browser. To change credentials, enter new values in the secure popup.</p>
+            </div>
+            <div style="margin-top:22px;border-top:1px solid var(--stone-mid);padding-top:18px;">
+              <h4 class="sect">Connection activity</h4>
+              <div style="font-size:12px;color:var(--ink-light);line-height:1.8;">
+                @for (entry of stripeActivity(); track $index) { <div>• {{ entry }}</div> }
+                @if (stripeActivity().length === 0) { <div>No Stripe activity recorded yet.</div> }
+              </div>
+            </div>
+          } @else {
+            <div style="padding:28px;text-align:center;color:var(--ink-light);">Loading Stripe settings…</div>
+          }
+        </div>
+
+        @if (showStripeCredentialsModal()) {
+          <div style="position:fixed;inset:0;z-index:1200;background:rgba(15,23,42,.58);display:flex;align-items:center;justify-content:center;padding:18px;" (click)="closeStripeCredentialsModal()">
+            <div class="card" style="width:min(620px,100%);max-height:90vh;overflow:auto;padding:24px;box-shadow:0 24px 80px rgba(0,0,0,.28);" (click)="$event.stopPropagation()">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+                <div><h3 style="margin:0;font-size:19px;">Connect your Stripe account</h3><p style="margin:5px 0 0;font-size:12px;color:var(--ink-light);">Credentials are validated with Stripe and encrypted before saving.</p></div>
+                <button class="btn btn-ghost btn-sm" type="button" (click)="closeStripeCredentialsModal()">✕</button>
+              </div>
+              <div style="margin-top:18px;display:grid;gap:14px;">
+                <div class="form-group"><label class="form-label">Publishable key</label><input class="form-control" autocomplete="off" spellcheck="false" placeholder="pk_test_… or pk_live_…" [(ngModel)]="stripeCredentialDraft.publishableKey" /></div>
+                <div class="form-group"><label class="form-label">Secret key</label><input class="form-control" type="password" autocomplete="new-password" spellcheck="false" placeholder="sk_test_… or sk_live_…" [(ngModel)]="stripeCredentialDraft.secretKey" /></div>
+                <div class="form-group"><label class="form-label">Webhook signing secret</label><input class="form-control" type="password" autocomplete="new-password" spellcheck="false" placeholder="whsec_…" [(ngModel)]="stripeCredentialDraft.webhookSecret" /></div>
+              </div>
+              <div style="padding:12px;background:var(--stone);border-radius:8px;margin-top:16px;font-size:12px;color:var(--ink-light);line-height:1.6;">
+                Use keys from the same Stripe account and mode. In Stripe Dashboard, create a webhook endpoint for <strong>{{ stripeWebhookEndpoint() }}</strong> and subscribe to <strong>payment_intent.succeeded</strong>. Copy its signing secret here. Never share these values with anyone.
+              </div>
+              <div style="margin-top:14px;font-size:11px;color:var(--ink-light);">Authentication activity</div>
+              <div style="max-height:76px;overflow:auto;font-size:11px;color:var(--ink-light);margin-top:4px;">
+                @for (entry of stripeActivity().slice(0, 3); track $index) { <div>• {{ entry }}</div> }
+                @if (stripeActivity().length === 0) { <div>Credential authentication attempts will be recorded here.</div> }
+              </div>
+              @if (stripeCredentialError()) { <div style="margin-top:12px;color:var(--danger,#b42318);font-size:13px;">{{ stripeCredentialError() }}</div> }
+              <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;">
+                <button class="btn btn-outline" type="button" (click)="closeStripeCredentialsModal()" [disabled]="savingStripeCredentials()">Cancel</button>
+                <button class="btn btn-primary" type="button" (click)="saveAndAuthenticateStripe()" [disabled]="savingStripeCredentials()">
+                  {{ savingStripeCredentials() ? 'Authenticating and saving…' : 'Authenticate & Save' }}
+                </button>
+              </div>
+              <p style="font-size:11px;color:var(--ink-light);margin:14px 0 0;">For security, saved secret values cannot be viewed or copied later. Enter new values to replace them.</p>
+            </div>
+          </div>
+        }
+      }
+
       <!-- ── Tab: Email / SMS Providers ─────────────────────────────────── -->
       @if (tab() === 'providers') {
         <div class="card" style="padding:24px;margin-top:16px;">
           <p style="font-size:13px;color:var(--ink-light);margin-bottom:20px;">
-            Link external email service providers (SMTP/SendGrid) or SMS gateways (Twilio/AWS SNS) to send bulk automated appointment reminders.
+            Configure SMS provider details. Email delivery is managed separately under Email Settings.
           </p>
-
-          <!-- Email Provider Section -->
-          <h4 class="sect">📧 External Email Service Provider</h4>
-          <div class="g2">
-            <div class="form-group">
-              <label class="form-label">Provider Type / Name</label>
-              <select class="form-control" [(ngModel)]="emailProvider.providerName">
-                <option value="Resend">Resend API (Resend.com)</option>
-                <option value="SendGrid">SendGrid API</option>
-                <option value="SMTP">SMTP Server</option>
-                <option value="AWS SES">AWS SES</option>
-                <option value="Mailgun">Mailgun API</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label class="form-label">From / Sender Email Address *</label>
-              <input class="form-control" [(ngModel)]="emailConfig.fromEmail" placeholder="onboarding@resend.dev" />
-            </div>
-
-            @if (emailProvider.providerName === 'Resend') {
-              <div class="form-group" style="grid-column:1/-1;">
-                <label class="form-label">Resend API Key *</label>
-                <input type="password" class="form-control" [(ngModel)]="emailConfig.apiKey" placeholder="re_xxxxxxxxxxxx" />
-                <div style="font-size:11px;color:var(--ink-light);margin-top:4px;">
-                  Obtain or manage your API keys at <a href="https://resend.com/api-keys" target="_blank" style="color:var(--jade);">resend.com/api-keys</a>.
-                </div>
-              </div>
-              <div class="form-group">
-                <label class="form-label">Sender Display Name</label>
-                <input class="form-control" [(ngModel)]="emailConfig.fromName" placeholder="Your Own CRM" />
-              </div>
-            } @else if (emailProvider.providerName === 'SendGrid') {
-              <div class="form-group" style="grid-column:1/-1;">
-                <label class="form-label">SendGrid API Key *</label>
-                <input type="password" class="form-control" [(ngModel)]="emailConfig.apiKey" placeholder="SG.xxxxxxxx" />
-              </div>
-            } @else if (emailProvider.providerName === 'SMTP') {
-              <div class="form-group">
-                <label class="form-label">SMTP Host / Server</label>
-                <input class="form-control" [(ngModel)]="emailConfig.host" placeholder="smtp.mailprovider.com" />
-              </div>
-              <div class="form-group">
-                <label class="form-label">SMTP Port</label>
-                <input type="number" class="form-control" [(ngModel)]="emailConfig.port" placeholder="587" />
-              </div>
-              <div class="form-group">
-                <label class="form-label">Username / Account</label>
-                <input class="form-control" [(ngModel)]="emailConfig.username" placeholder="username" />
-              </div>
-              <div class="form-group">
-                <label class="form-label">Password / Secret</label>
-                <input type="password" class="form-control" [(ngModel)]="emailConfig.password" placeholder="••••••••••••" />
-              </div>
-            }
-          </div>
-
-          @if (emailProvider.providerName === 'Resend') {
-            <div style="margin-top:12px;padding:12px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:var(--radius);font-size:12px;color:#166534;">
-              ⚡ <strong>Resend API Integration Ready:</strong> By default, test emails use <code>onboarding&#64;resend.dev</code>. To send emails to external recipients, verify your practice domain under <a href="https://resend.com/domains" target="_blank" style="color:#15803d;font-weight:bold;">resend.com/domains</a>.
-            </div>
-          }
-
-          <div style="margin-top:16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-            <label class="checkbox-label" style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
-              <input type="checkbox" [(ngModel)]="emailProvider.active" />
-              <span>Enable Email Service Provider</span>
-            </label>
-            <div style="display:flex;gap:10px;">
-              <button class="btn btn-outline" (click)="openTestEmailModal()">⚡ Send Test Email</button>
-              <button class="btn btn-primary" (click)="saveEmailProvider()" [disabled]="savingProvider() === 'EMAIL'">
-                {{ savingProvider() === 'EMAIL' ? "Saving…" : "Save Email Provider" }}
-              </button>
-            </div>
-          </div>
-
-          <hr style="margin:24px 0;border:0;border-top:1px solid var(--stone-mid);" />
 
           <!-- SMS Provider Section -->
           <h4 class="sect">💬 External SMS Text Service Provider</h4>
@@ -296,8 +322,46 @@ const NAV_DEFAULTS = [
         </div>
       }
 
-      <!-- ── Tab: Reminder Templates ────────────────────────────────────── -->
-      @if (tab() === 'templates') {
+      <!-- ── Tab: Email Notifications ───────────────────────────────────── -->
+      @if (tab() === 'email') {
+        <div class="card" style="padding:24px;margin-top:16px;">
+          <h4 class="sect" style="margin-top:0;">Email notification service</h4>
+          @if (!emailSettingLoaded()) {
+            <div style="padding:24px;text-align:center;color:var(--ink-light);">Loading email settings…</div>
+          } @else {
+            <div style="padding:16px;background:var(--jade-mist);border-radius:var(--radius);margin-bottom:20px;">
+              <label class="checkbox-label" style="display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;cursor:pointer;">
+                <input type="checkbox" [ngModel]="emailNotificationsDraft()" (ngModelChange)="setEmailNotificationsDraft($event)" [disabled]="savingEmailSetting()" />
+                <span>Enable Email notification service</span>
+              </label>
+              <p style="font-size:12px;color:var(--ink-light);margin:8px 0 0 26px;">
+                When enabled, this business can send emails using the central Your Own CRM Resend account. When disabled, all tenant email sending is skipped.
+              </p>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:10px;margin-bottom:20px;">
+              <button class="btn btn-primary" (click)="saveEmailSettings()" [disabled]="!emailSettingDirty() || savingEmailSetting()">
+                {{ savingEmailSetting() ? "Saving…" : "Save Email Settings" }}
+              </button>
+            </div>
+            @if (emailNotificationsEnabled() && !emailSettingDirty()) {
+              <div style="padding:14px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:var(--radius);">
+                <div style="font-weight:700;color:#166534;margin-bottom:4px;">Email notifications are enabled</div>
+                <p style="font-size:13px;color:#166534;margin:0 0 10px;">Emails are sent through the centrally managed Resend account. Your business does not need its own Resend account or API key.</p>
+                <button class="btn btn-outline" (click)="openTestEmailModal()">⚡ Send Test Email</button>
+              </div>
+            }
+            @if (!emailNotificationsEnabled() && !emailSettingDirty()) {
+              <p style="font-size:13px;color:var(--ink-light);margin:0;">Email notifications are disabled for this business. Enable the checkbox and save to activate email delivery.</p>
+            }
+            @if (emailSettingDirty()) {
+              <p style="font-size:12px;color:#92400e;margin:0;">You have unsaved changes. Save settings before sending a test email or editing reminder templates.</p>
+            }
+          }
+        </div>
+      }
+
+      <!-- ── Tab: Reminder Templates (available only after saved opt-in) ─── -->
+      @if (tab() === 'emailTemplates' && emailNotificationsEnabled() && emailSettingLoaded() && !emailSettingDirty()) {
         <div class="card" style="padding:24px;margin-top:16px;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
             <div>
@@ -346,9 +410,7 @@ const NAV_DEFAULTS = [
                     </span>
                   </td>
                   <td style="max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                    @if (t.subject) {
-                      <strong>[{{ t.subject }}]</strong>
-                    }
+                    @if (t.subject) { <strong>[{{ t.subject }}]</strong> }
                     {{ t.body }}
                   </td>
                   <td>
@@ -470,7 +532,7 @@ const NAV_DEFAULTS = [
             </div>
 
             <p style="font-size:13px;color:var(--ink-light);margin-bottom:16px;">
-              Send an instant integration test email via <strong>{{ emailProvider.providerName }}</strong>.
+              Send a test email through the centrally managed Your Own CRM Resend account. No customer API key is required.
             </p>
 
             <div class="form-group">
@@ -511,7 +573,7 @@ const NAV_DEFAULTS = [
   `]
 })
 export class SettingsComponent implements OnInit {
-  tab = signal<'general' | 'security' | 'menus' | 'providers' | 'templates'>('general');
+  tab = signal<'general' | 'security' | 'menus' | 'providers' | 'email' | 'emailTemplates' | 'payments'>('general');
 
   // General
   practiceName       = "Your Own CRM";
@@ -533,8 +595,36 @@ export class SettingsComponent implements OnInit {
   showTestEmailModal = signal(false);
   testingEmail = signal(false);
   testRecipientEmail = '';
-  emailProvider: ExternalProvider = { providerType: 'EMAIL', providerName: 'Resend', configJson: '{}', active: true };
-  emailConfig = { apiKey: '', fromEmail: 'onboarding@resend.dev', fromName: 'Your Own CRM', host: '', port: 587, username: '', password: '' };
+  // Persisted tenant setting and editable draft are deliberately separate.
+  // No database row (or a failed load) must never be treated as enabled.
+  emailNotificationsEnabled = signal(false);
+  emailNotificationsDraft = signal(false);
+  emailSettingLoaded = signal(false);
+  emailSettingDirty = signal(false);
+  savingEmailSetting = signal(false);
+  stripeSettingsLoaded = signal(false);
+  stripeEnabled = signal(false);
+  stripeEnabledDraft = signal(false);
+  stripeSettingsDirty = signal(false);
+  savingStripeSettings = signal(false);
+  connectingStripe = signal(false);
+  loadingStripeStatus = signal(false);
+  stripeConnected = signal(false);
+  stripeChargesEnabled = signal(false);
+  stripeAccountId = signal<string | null>(null);
+  stripeCredentialsConfigured = signal(false);
+  stripeAuthenticated = signal(false);
+  stripeKeyMode = signal<string | null>(null);
+  stripeSecretLast4 = signal<string | null>(null);
+  stripeLastAuthenticatedAt = signal<string | null>(null);
+  stripeWebhookConfigured = signal(false);
+  showStripeCredentialsModal = signal(false);
+  savingStripeCredentials = signal(false);
+  stripeCredentialError = signal<string | null>(null);
+  stripeActivity = signal<string[]>([]);
+  stripeCredentialDraft = { publishableKey: '', secretKey: '', webhookSecret: '' };
+  stripeTenantId = signal<string | null>(null);
+  stripeWebhookEndpoint = () => `${environment.apiUrl}/stripe/webhook/${this.stripeTenantId() ?? 'TENANT_ID'}`;
   smsProvider: ExternalProvider = { providerType: 'SMS', providerName: 'Twilio', configJson: '{}', active: true };
   smsConfig = { accountSid: '', authToken: '', fromNumber: '' };
 
@@ -556,7 +646,9 @@ export class SettingsComponent implements OnInit {
     private snack:     MatSnackBar,
     public  auth:      AuthService,
     public  navLabels: NavLabelService,
-    private adminSvc:  AdminService
+    private adminSvc:  AdminService,
+    private billingSvc: BillingService,
+    private route: ActivatedRoute
   ) {
     // Initialise drafts from current overrides
     NAV_DEFAULTS.forEach(d => {
@@ -568,7 +660,14 @@ export class SettingsComponent implements OnInit {
     });
   }
 
-  ngOnInit() { this.load(); }
+  ngOnInit() {
+    this.load();
+    this.route.queryParamMap.subscribe(params => {
+      if (params.get('tab') === 'payments' || params.has('stripe')) {
+        this.openStripeSettingsTab();
+      }
+    });
+  }
 
   load() {
     this.loading.set(true);
@@ -658,11 +757,6 @@ export class SettingsComponent implements OnInit {
   openProvidersTab() {
     this.tab.set('providers');
     this.adminSvc.getProviders().subscribe(providers => {
-      const email = providers.find(p => p.providerType === 'EMAIL');
-      if (email) {
-        this.emailProvider = email;
-        try { this.emailConfig = JSON.parse(email.configJson || '{}'); } catch(e) {}
-      }
       const sms = providers.find(p => p.providerType === 'SMS');
       if (sms) {
         this.smsProvider = sms;
@@ -671,23 +765,8 @@ export class SettingsComponent implements OnInit {
     });
   }
 
-  saveEmailProvider() {
-    this.savingProvider.set('EMAIL');
-    this.emailProvider.configJson = JSON.stringify(this.emailConfig);
-    this.adminSvc.saveProvider(this.emailProvider).subscribe({
-      next: p => {
-        this.emailProvider = p;
-        this.savingProvider.set(null);
-        this.snack.open("Email service provider saved.", "×", { duration: 3000 });
-      },
-      error: () => {
-        this.savingProvider.set(null);
-        this.snack.open("Failed to save email provider.", "×", { duration: 3000 });
-      }
-    });
-  }
-
   openTestEmailModal() {
+    if (!this.emailSettingLoaded() || !this.emailNotificationsEnabled() || this.emailSettingDirty()) return;
     this.showTestEmailModal.set(true);
   }
 
@@ -702,9 +781,6 @@ export class SettingsComponent implements OnInit {
     }
     this.testingEmail.set(true);
     this.adminSvc.testEmailProvider({
-      providerName: this.emailProvider.providerName,
-      apiKey: this.emailConfig.apiKey,
-      fromEmail: this.emailConfig.fromEmail,
       toEmail: this.testRecipientEmail
     }).subscribe({
       next: res => {
@@ -749,15 +825,192 @@ export class SettingsComponent implements OnInit {
     });
   }
 
-  // ── Templates tab logic ───────────────────────────────────────────────────
-  openTemplatesTab() {
-    this.tab.set('templates');
-    this.adminSvc.getSupportedLanguages().subscribe(langs => this.languages.set(langs));
-    this.loadTemplates();
+  // ── Tenant Stripe settings ─────────────────────────────────────────────────
+  openStripeSettingsTab() {
+    this.tab.set('payments');
+    this.stripeSettingsLoaded.set(false);
+    this.billingSvc.getStripeActivity().subscribe({
+      next: rows => this.stripeActivity.set((rows || []).slice(0, 8).map((r: any) => `${r.createdAt ? new Date(r.createdAt).toLocaleString() : ''}: ${String(r.action || 'Stripe activity').replaceAll('_', ' ').toLowerCase()}`)),
+      error: () => this.stripeActivity.set([])
+    });
+    this.billingSvc.getStripeConnectStatus().subscribe({
+      next: status => {
+        const enabled = status?.enabled === true;
+        this.stripeEnabled.set(enabled);
+        this.stripeEnabledDraft.set(enabled);
+        this.stripeSettingsDirty.set(false);
+        this.applyStripeStatus(status);
+        this.stripeSettingsLoaded.set(true);
+      },
+      error: err => {
+        this.stripeSettingsLoaded.set(false);
+        this.snack.open(err.error?.message ?? 'Could not load Stripe settings.', '×', { duration: 4500 });
+      }
+    });
   }
 
-  loadTemplates() {
-    this.adminSvc.getReminderTemplates().subscribe(t => this.templates.set(t));
+  setStripeEnabledDraft(enabled: boolean) {
+    this.stripeEnabledDraft.set(enabled === true);
+    this.stripeSettingsDirty.set(this.stripeEnabledDraft() !== this.stripeEnabled());
+  }
+
+  saveStripeSettings() {
+    if (!this.stripeSettingsLoaded() || !this.stripeSettingsDirty() || this.savingStripeSettings()) return;
+    this.savingStripeSettings.set(true);
+    this.billingSvc.updateStripeSettings(this.stripeEnabledDraft()).subscribe({
+      next: status => {
+        this.stripeEnabled.set(status?.enabled === true);
+        this.stripeEnabledDraft.set(status?.enabled === true);
+        this.stripeSettingsDirty.set(false);
+        this.applyStripeStatus(status);
+        this.savingStripeSettings.set(false);
+        this.snack.open(this.stripeEnabled() ? 'Stripe payments enabled for this business.' : 'Stripe payments disabled for this business.', '×', { duration: 3500 });
+      },
+      error: err => {
+        this.savingStripeSettings.set(false);
+        this.snack.open(err.error?.message ?? 'Could not save Stripe settings.', '×', { duration: 5000 });
+      }
+    });
+  }
+
+  refreshStripeStatus() {
+    this.loadingStripeStatus.set(true);
+    this.billingSvc.getStripeConnectStatus().subscribe({
+      next: status => {
+        this.applyStripeStatus(status);
+        this.loadingStripeStatus.set(false);
+        this.snack.open('Stripe account status refreshed.', '×', { duration: 2500 });
+      },
+      error: err => {
+        this.loadingStripeStatus.set(false);
+        this.snack.open(err.error?.message ?? 'Unable to refresh Stripe status.', '×', { duration: 4500 });
+      }
+    });
+  }
+
+  private applyStripeStatus(status: any) {
+    this.stripeTenantId.set(status?.tenantId ?? null);
+    this.stripeConnected.set(status?.configured === true);
+    this.stripeChargesEnabled.set(status?.authenticated === true);
+    this.stripeAccountId.set(status?.accountId ?? null);
+    this.stripeCredentialsConfigured.set(status?.configured === true);
+    this.stripeAuthenticated.set(status?.authenticated === true);
+    this.stripeKeyMode.set(status?.keyMode ?? null);
+    this.stripeSecretLast4.set(status?.secretKeyLast4 ?? null);
+    this.stripeLastAuthenticatedAt.set(status?.lastAuthenticatedAt ?? null);
+    this.stripeWebhookConfigured.set(status?.webhookConfigured === true);
+  }
+
+  openStripeCredentialsModal() {
+    this.stripeCredentialDraft = { publishableKey: '', secretKey: '', webhookSecret: '' };
+    this.stripeCredentialError.set(null);
+    this.showStripeCredentialsModal.set(true);
+  }
+
+  closeStripeCredentialsModal() {
+    if (this.savingStripeCredentials()) return;
+    this.showStripeCredentialsModal.set(false);
+    this.stripeCredentialDraft = { publishableKey: '', secretKey: '', webhookSecret: '' };
+  }
+
+  saveAndAuthenticateStripe() {
+    const draft = this.stripeCredentialDraft;
+    if (!draft.publishableKey.trim() || !draft.secretKey.trim() || !draft.webhookSecret.trim()) {
+      this.stripeCredentialError.set('Enter all three Stripe credential values.'); return;
+    }
+    this.savingStripeCredentials.set(true);
+    this.stripeCredentialError.set(null);
+    this.billingSvc.saveStripeCredentials(draft).subscribe({
+      next: status => {
+        this.applyStripeStatus(status);
+        this.savingStripeCredentials.set(false);
+        this.showStripeCredentialsModal.set(false);
+        this.stripeCredentialDraft = { publishableKey: '', secretKey: '', webhookSecret: '' };
+        this.stripeActivity.update(rows => [`${new Date().toLocaleString()}: Stripe credentials authenticated and encrypted successfully.`, ...rows].slice(0, 8));
+        this.snack.open('Stripe authenticated. Credentials encrypted and saved for this business.', '×', { duration: 4500 });
+      },
+      error: err => {
+        this.savingStripeCredentials.set(false);
+        this.stripeCredentialError.set(err.error?.message ?? 'Stripe authentication failed. Verify the keys and try again.');
+        this.stripeActivity.update(rows => [`${new Date().toLocaleString()}: Stripe authentication failed. Credentials were not saved.`, ...rows].slice(0, 8));
+      }
+    });
+  }
+
+  // ── Email Settings tab logic ───────────────────────────────────────────────
+  openEmailSettingsTab() {
+    this.tab.set('email');
+    this.emailSettingLoaded.set(false);
+    this.emailSettingDirty.set(false);
+    this.adminSvc.getTenantEmailSettings().subscribe({
+      next: settings => {
+        const enabled = settings?.emailEnabled === true;
+        this.emailNotificationsEnabled.set(enabled);
+        this.emailNotificationsDraft.set(enabled);
+        this.emailSettingLoaded.set(true);
+        this.emailSettingDirty.set(false);
+        if (enabled) this.loadEmailTemplates();
+        else this.templates.set([]);
+      },
+      error: err => {
+        this.emailNotificationsEnabled.set(false);
+        this.emailNotificationsDraft.set(false);
+        this.emailSettingLoaded.set(false);
+        this.emailSettingDirty.set(false);
+        this.snack.open(err.error?.message ?? "Failed to load email settings. Email remains disabled until settings can be loaded.", "×", { duration: 4000 });
+      }
+    });
+  }
+
+  setEmailNotificationsDraft(enabled: boolean) {
+    this.emailNotificationsDraft.set(enabled === true);
+    this.emailSettingDirty.set(this.emailNotificationsDraft() !== this.emailNotificationsEnabled());
+  }
+
+  saveEmailSettings() {
+    if (!this.emailSettingLoaded() || !this.emailSettingDirty() || this.savingEmailSetting()) return;
+    const requestedValue = this.emailNotificationsDraft();
+    this.savingEmailSetting.set(true);
+    this.adminSvc.updateTenantEmailSettings(requestedValue).subscribe({
+      next: settings => {
+        const savedValue = settings?.emailEnabled === true;
+        this.emailNotificationsEnabled.set(savedValue);
+        this.emailNotificationsDraft.set(savedValue);
+        this.emailSettingDirty.set(false);
+        this.savingEmailSetting.set(false);
+        if (savedValue) {
+          this.loadEmailTemplates();
+        } else {
+          this.templates.set([]);
+          this.closeTemplateModal();
+          this.closeTestEmailModal();
+          if (this.tab() === 'emailTemplates') this.tab.set('email');
+        }
+        this.snack.open(savedValue ? "Email notification setting saved and enabled." : "Email notification setting saved and disabled.", "×", { duration: 3500 });
+      },
+      error: err => {
+        // Keep the persisted state unchanged and do not expose test/template actions.
+        this.savingEmailSetting.set(false);
+        this.snack.open(err.error?.message ?? "Could not save email settings. The previous saved setting is unchanged.", "×", { duration: 5000 });
+      }
+    });
+  }
+
+  openEmailTemplatesTab() {
+    if (!this.emailSettingLoaded() || !this.emailNotificationsEnabled() || this.emailSettingDirty()) {
+      this.tab.set('email');
+      return;
+    }
+    this.tab.set('emailTemplates');
+    if (!this.templates().length) this.loadEmailTemplates();
+  }
+
+  loadEmailTemplates() {
+    this.adminSvc.getSupportedLanguages().subscribe(langs => this.languages.set(langs));
+    this.adminSvc.getReminderTemplates().subscribe({
+      next: templates => this.templates.set(templates),
+      error: err => this.snack.open(err.error?.message ?? "Failed to load email templates.", "×", { duration: 3000 })
+    });
   }
 
   getLanguageName(code: string): string {
@@ -806,7 +1059,7 @@ export class SettingsComponent implements OnInit {
         this.savingTemplate.set(false);
         this.closeTemplateModal();
         this.snack.open("Reminder template saved.", "×", { duration: 3000 });
-        this.loadTemplates();
+        this.loadEmailTemplates();
       },
       error: err => {
         this.savingTemplate.set(false);
@@ -820,7 +1073,7 @@ export class SettingsComponent implements OnInit {
     this.adminSvc.deleteReminderTemplate(t.id).subscribe({
       next: () => {
         this.snack.open("Template deleted.", "×", { duration: 2000 });
-        this.loadTemplates();
+        this.loadEmailTemplates();
       },
       error: () => this.snack.open("Failed to delete template.", "×", { duration: 3000 })
     });

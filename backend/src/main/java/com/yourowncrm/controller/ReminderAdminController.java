@@ -7,7 +7,10 @@ import com.yourowncrm.repository.ExternalProviderRepository;
 import com.yourowncrm.repository.ReminderTemplateRepository;
 import com.yourowncrm.security.JwtTokenProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -22,18 +25,24 @@ public class ReminderAdminController {
     private final JwtTokenProvider jwtProvider;
     private final com.yourowncrm.service.impl.EmailService emailService;
     private final com.yourowncrm.service.impl.ReminderSchedulerService schedulerService;
+    private final com.yourowncrm.service.impl.TenantEmailSettingsService tenantEmailSettings;
+
+    @Value("${app.email.tenant-provider-settings-enabled:false}")
+    private boolean tenantEmailProviderSettingsEnabled;
 
     @Autowired
     public ReminderAdminController(ExternalProviderRepository providerRepo,
                                      ReminderTemplateRepository templateRepo,
                                      JwtTokenProvider jwtProvider,
                                      com.yourowncrm.service.impl.EmailService emailService,
-                                     com.yourowncrm.service.impl.ReminderSchedulerService schedulerService) {
+                                     com.yourowncrm.service.impl.ReminderSchedulerService schedulerService,
+                                     com.yourowncrm.service.impl.TenantEmailSettingsService tenantEmailSettings) {
         this.providerRepo = providerRepo;
         this.templateRepo = templateRepo;
         this.jwtProvider  = jwtProvider;
         this.emailService = emailService;
         this.schedulerService = schedulerService;
+        this.tenantEmailSettings = tenantEmailSettings;
     }
 
     @GetMapping("/languages")
@@ -58,7 +67,8 @@ public class ReminderAdminController {
     @PreAuthorize("hasAuthority('SETTINGS_VIEW')")
     public List<ExternalProvider> getProviders(@RequestHeader("Authorization") String token) {
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
-        return providerRepo.findByTenantId(tenantId);
+        // Never return config_json: it may contain provider API keys or other secrets.
+        return providerRepo.findByTenantId(tenantId).stream().map(this::safeProvider).toList();
     }
 
     @PostMapping("/providers")
@@ -66,6 +76,10 @@ public class ReminderAdminController {
     public ExternalProvider saveProvider(@RequestHeader("Authorization") String token,
                                          @RequestBody ExternalProvider provider) {
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
+        if ("EMAIL".equalsIgnoreCase(provider.getProviderType()) && !tenantEmailProviderSettingsEnabled) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Email provider settings are centrally managed by Your Own CRM");
+        }
         provider.setTenantId(tenantId);
         
         Optional<ExternalProvider> existing = providerRepo
@@ -75,20 +89,21 @@ public class ReminderAdminController {
             p.setProviderName(provider.getProviderName());
             p.setConfigJson(provider.getConfigJson());
             p.setActive(provider.isActive());
-            return providerRepo.save(p);
+            return safeProvider(providerRepo.save(p));
         }
-        return providerRepo.save(provider);
+        return safeProvider(providerRepo.save(provider));
     }
 
     @PostMapping("/providers/test-email")
     @PreAuthorize("hasAuthority('SETTINGS_EDIT')")
-    public ResponseEntity<Map<String, Object>> testEmailProvider(@RequestBody Map<String, String> req) {
+    public ResponseEntity<Map<String, Object>> testEmailProvider(
+            @RequestHeader("Authorization") String token, @RequestBody Map<String, String> req) {
+        UUID tenantId = jwtProvider.getTenantId(token.substring(7));
         try {
-            String providerName = req.get("providerName");
-            String apiKey = req.get("apiKey");
-            String fromEmail = req.get("fromEmail");
+            // Central platform-owned Resend configuration only. Never accept API keys
+            // or sender addresses from a tenant/browser request.
             String toEmail = req.get("toEmail");
-            Map<String, Object> result = emailService.sendTestEmail(providerName, apiKey, fromEmail, toEmail);
+            Map<String, Object> result = emailService.sendTestEmail(tenantId, toEmail);
             return ResponseEntity.ok(result);
         } catch (Exception e) {
             Map<String, Object> err = new HashMap<>();
@@ -111,12 +126,39 @@ public class ReminderAdminController {
         return ResponseEntity.ok(res);
     }
 
+    // ── Tenant email notification preference ───────────────────────────────────
+
+    @GetMapping("/email-settings")
+    @PreAuthorize("hasAuthority('SETTINGS_VIEW')")
+    public Map<String, Object> getEmailSettings(@RequestHeader("Authorization") String token) {
+        UUID tenantId = jwtProvider.getTenantId(token.substring(7));
+        return Map.of("emailEnabled", tenantEmailSettings.isEnabled(tenantId));
+    }
+
+    @PutMapping("/email-settings")
+    @PreAuthorize("hasAuthority('SETTINGS_EDIT')")
+    public Map<String, Object> updateEmailSettings(@RequestHeader("Authorization") String token,
+                                                   @RequestBody Map<String, Object> request) {
+        UUID tenantId = jwtProvider.getTenantId(token.substring(7));
+        Object value = request.get("emailEnabled");
+        if (!(value instanceof Boolean enabled))
+            throw new IllegalArgumentException("emailEnabled must be true or false");
+        return Map.of("emailEnabled", tenantEmailSettings.setEnabled(tenantId, enabled));
+    }
+
     // ── Reminder Templates ──────────────────────────────────────────────────────
+
+    private void requireEmailEnabled(UUID tenantId) {
+        if (!tenantEmailSettings.isEnabled(tenantId))
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Enable Email notification service in Email Settings before managing templates");
+    }
 
     @GetMapping("/templates")
     @PreAuthorize("hasAuthority('SETTINGS_VIEW')")
     public List<ReminderTemplate> getTemplates(@RequestHeader("Authorization") String token) {
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
+        requireEmailEnabled(tenantId);
         return templateRepo.findByTenantId(tenantId);
     }
 
@@ -125,6 +167,7 @@ public class ReminderAdminController {
     public ReminderTemplate saveTemplate(@RequestHeader("Authorization") String token,
                                          @RequestBody ReminderTemplate template) {
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
+        requireEmailEnabled(tenantId);
         template.setTenantId(tenantId);
 
         if (template.getId() != null) {
@@ -148,9 +191,22 @@ public class ReminderAdminController {
     public ResponseEntity<Void> deleteTemplate(@RequestHeader("Authorization") String token,
                                                @PathVariable Long id) {
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
+        requireEmailEnabled(tenantId);
         ReminderTemplate template = templateRepo.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("ReminderTemplate", id));
         templateRepo.delete(template);
         return ResponseEntity.ok().build();
     }
+    private ExternalProvider safeProvider(ExternalProvider provider) {
+        ExternalProvider safe = new ExternalProvider();
+        safe.setId(provider.getId());
+        safe.setTenantId(provider.getTenantId());
+        safe.setProviderType(provider.getProviderType());
+        safe.setProviderName(provider.getProviderName());
+        safe.setActive(provider.isActive());
+        // API keys and other provider secrets must never be serialized back to clients.
+        safe.setConfigJson(null);
+        return safe;
+    }
+
 }

@@ -1,4 +1,5 @@
 package com.yourowncrm.dto.request;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.yourowncrm.model.enums.PaymentMethod;
 import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
@@ -20,6 +21,7 @@ public class PaymentRequest {
     private BigDecimal discountValue;
     private String reference;
     private String notes;
+    @JsonIgnore private boolean stripeVerified = false;
     public PaymentRequest() {}
     public Long getCustomerId() { return customerId; }
     public void setCustomerId(Long v) { this.customerId=v; }
@@ -47,4 +49,6 @@ public class PaymentRequest {
     public void setReference(String v) { this.reference=v; }
     public String getNotes() { return notes; }
     public void setNotes(String v) { this.notes=v; }
+    @JsonIgnore public boolean isStripeVerified() { return stripeVerified; }
+    @JsonIgnore public void markStripeVerified() { this.stripeVerified = true; }
 }

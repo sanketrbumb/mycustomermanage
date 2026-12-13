@@ -38,6 +38,10 @@ public interface PaymentRepository extends TenantScopedRepository<Payment> {
 
     List<Payment> findByTenantIdOrderByPaymentDateDesc(UUID tenantId);
 
+    java.util.Optional<Payment> findByTenantIdAndReference(UUID tenantId, String reference);
+
+    java.util.Optional<Payment> findByTenantIdAndProcessorPaymentIntentId(UUID tenantId, String processorPaymentIntentId);
+
     @Query("SELECT p FROM Payment p WHERE p.tenantId = :tenantId AND p.appointment.id = :apptId")
     java.util.Optional<Payment> findByTenantIdAndAppointmentId(
             @Param("tenantId") UUID tenantId,

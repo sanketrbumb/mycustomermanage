@@ -10,6 +10,8 @@ import com.yourowncrm.model.enums.UserRole;
 import com.yourowncrm.repository.LocationRepository;
 import com.yourowncrm.repository.TenantRepository;
 import com.yourowncrm.repository.UserRepository;
+import com.yourowncrm.repository.UserSessionRepository;
+import com.yourowncrm.model.UserSession;
 import com.yourowncrm.security.JwtTokenProvider;
 import com.yourowncrm.service.UserService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,16 +41,19 @@ public class UserServiceImpl implements UserService {
     private final LocationRepository locationRepo;
     private final PasswordEncoder    encoder;
     private final JwtTokenProvider   jwtProvider;
+    private final UserSessionRepository userSessionRepo;
 
     @Autowired
     public UserServiceImpl(UserRepository userRepo, TenantRepository tenantRepo,
                            LocationRepository locationRepo,
-                           PasswordEncoder encoder, JwtTokenProvider jwtProvider) {
+                           PasswordEncoder encoder, JwtTokenProvider jwtProvider,
+                           UserSessionRepository userSessionRepo) {
         this.userRepo     = userRepo;
         this.tenantRepo   = tenantRepo;
         this.locationRepo = locationRepo;
         this.encoder      = encoder;
         this.jwtProvider  = jwtProvider;
+        this.userSessionRepo = userSessionRepo;
     }
 
     @Override
@@ -102,6 +107,9 @@ public class UserServiceImpl implements UserService {
 
         String token = jwtProvider.generateToken(
             user.getId(), user.getUsername(), user.getRole().name(), tenant.getId());
+        Instant sessionStartedAt = Instant.now();
+        userSessionRepo.save(new UserSession(jwtProvider.getTokenId(token), tenant.getId(),
+                user.getId(), sessionStartedAt, jwtProvider.getExpiration(token).toInstant()));
 
         AuthResponse res = new AuthResponse();
         res.setAccessToken(token);

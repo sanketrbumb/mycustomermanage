@@ -83,13 +83,19 @@ export class AdminService {
   getSupportedLanguages():             Observable<SupportedLanguage[]> {
     return this.http.get<SupportedLanguage[]>(`${this.base}/reminders/languages`);
   }
+  getTenantEmailSettings(): Observable<{ emailEnabled: boolean }> {
+    return this.http.get<{ emailEnabled: boolean }>(`${this.base}/reminders/email-settings`);
+  }
+  updateTenantEmailSettings(emailEnabled: boolean): Observable<{ emailEnabled: boolean }> {
+    return this.http.put<{ emailEnabled: boolean }>(`${this.base}/reminders/email-settings`, { emailEnabled });
+  }
   getProviders():                      Observable<ExternalProvider[]> {
     return this.http.get<ExternalProvider[]>(`${this.base}/reminders/providers`);
   }
   saveProvider(p: ExternalProvider):   Observable<ExternalProvider> {
     return this.http.post<ExternalProvider>(`${this.base}/reminders/providers`, p);
   }
-  testEmailProvider(req: { providerName: string; apiKey?: string; fromEmail?: string; toEmail: string }): Observable<any> {
+  testEmailProvider(req: { toEmail: string }): Observable<any> {
     return this.http.post<any>(`${this.base}/reminders/providers/test-email`, req);
   }
   getReminderTemplates():              Observable<ReminderTemplate[]> {

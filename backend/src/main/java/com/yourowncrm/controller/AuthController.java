@@ -4,6 +4,7 @@ import com.yourowncrm.dto.response.AuthResponse;
 import com.yourowncrm.security.JwtTokenProvider;
 import com.yourowncrm.service.UserService;
 import com.yourowncrm.repository.RevokedTokenRepository;
+import com.yourowncrm.repository.UserSessionRepository;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,13 +16,16 @@ import org.springframework.web.bind.annotation.*;
     private final UserService userService;
     private final JwtTokenProvider jwtProvider;
     private final RevokedTokenRepository revokedTokenRepository;
+    private final UserSessionRepository userSessionRepository;
 
     @org.springframework.beans.factory.annotation.Autowired
     public AuthController(UserService userService, JwtTokenProvider jwtProvider,
-                          RevokedTokenRepository revokedTokenRepository) {
+                          RevokedTokenRepository revokedTokenRepository,
+                          UserSessionRepository userSessionRepository) {
         this.userService = userService;
         this.jwtProvider = jwtProvider;
         this.revokedTokenRepository = revokedTokenRepository;
+        this.userSessionRepository = userSessionRepository;
     }
 
     @PostMapping("/login")
@@ -57,6 +61,7 @@ import org.springframework.web.bind.annotation.*;
 
         // Do not swallow persistence failures: the caller must know if revocation failed.
         revokedTokenRepository.revoke(tokenId, expiresAt);
+        userSessionRepository.deleteById(tokenId);
         AUDIT.info("LOGOUT user={} userId={}", username, userId);
     }
 }

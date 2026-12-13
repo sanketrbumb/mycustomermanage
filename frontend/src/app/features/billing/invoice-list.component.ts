@@ -90,6 +90,9 @@ interface LineRow {
           <input type="date" class="form-control" [(ngModel)]="dateFrom" style="width:145px;"/>
           <span style="color:var(--ink-light);font-size:12px;">to</span>
           <input type="date" class="form-control" [(ngModel)]="dateTo"   style="width:145px;"/>
+          <button class="btn btn-primary btn-sm" (click)="searchInvoices()" [disabled]="loading()">
+            {{ loading() ? "Searching…" : "🔍 Search" }}
+          </button>
           <button class="btn btn-ghost btn-sm" (click)="clearFilters()">Clear</button>
         </div>
 
@@ -670,8 +673,8 @@ export class InvoiceListComponent implements OnInit, OnDestroy {
   loading      = signal(false);
   search       = "";
   statusFilter = "";
-  dateFrom     = "";
-  dateTo       = "";
+  dateFrom     = this.defaultDateFrom();
+  dateTo       = localDateStr();
   sortCol      = "invoiceDate";
   sortDir: "asc" | "desc" = "desc";
   statusOptions = ["DRAFT","ISSUED","PARTIAL","PAID","VOID"];
@@ -777,6 +780,16 @@ export class InvoiceListComponent implements OnInit, OnDestroy {
 
   ngOnDestroy() { this.destroy$.next(); this.destroy$.complete(); }
 
+  private defaultDateFrom(): string {
+    const d = new Date();
+    d.setDate(d.getDate() - 30);
+    return localDateStr(d);
+  }
+
+  searchInvoices() {
+    this.loadInvoices();
+  }
+
   // ── List ─────────────────────────────────────────────────────────────────────
   loadInvoices() {
     this.loading.set(true);
@@ -784,7 +797,7 @@ export class InvoiceListComponent implements OnInit, OnDestroy {
     if (this.dateFrom) params.from = this.dateFrom;
     if (this.dateTo)   params.to   = this.dateTo;
     this.billSvc.getInvoices(params).subscribe({
-      next: inv => { this.allInvoices.set(inv); this.loading.set(false); },
+      next: inv => { this.allInvoices.set(inv || []); this.loading.set(false); },
       error: ()  => { this.allInvoices.set([]); this.loading.set(false); }
     });
   }
@@ -795,8 +808,9 @@ export class InvoiceListComponent implements OnInit, OnDestroy {
       if (q && !inv.invoiceNumber.toLowerCase().includes(q) &&
                !inv.customerFullName.toLowerCase().includes(q)) return false;
       if (this.statusFilter && inv.status !== this.statusFilter) return false;
-      if (this.dateFrom && inv.invoiceDate < this.dateFrom) return false;
-      if (this.dateTo   && inv.invoiceDate > this.dateTo)   return false;
+      const invDate = String(inv.invoiceDate || "").slice(0, 10);
+      if (this.dateFrom && invDate < this.dateFrom) return false;
+      if (this.dateTo   && invDate > this.dateTo)   return false;
       return true;
     });
     const col = this.sortCol as keyof Invoice;
@@ -818,7 +832,9 @@ export class InvoiceListComponent implements OnInit, OnDestroy {
 
   clearFilters() {
     this.search = ""; this.statusFilter = "";
-    this.dateFrom = ""; this.dateTo = "";
+    this.dateFrom = this.defaultDateFrom();
+    this.dateTo = localDateStr();
+    this.loadInvoices();
   }
 
   isOverdue(inv: Invoice): boolean {
