@@ -5,6 +5,7 @@ import com.yourowncrm.model.ExternalProvider;
 import com.yourowncrm.model.ReminderTemplate;
 import com.yourowncrm.repository.ExternalProviderRepository;
 import com.yourowncrm.repository.ReminderTemplateRepository;
+import com.yourowncrm.repository.VisitStatusRepository;
 import com.yourowncrm.security.JwtTokenProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -22,6 +23,7 @@ public class ReminderAdminController {
 
     private final ExternalProviderRepository providerRepo;
     private final ReminderTemplateRepository templateRepo;
+    private final VisitStatusRepository visitStatusRepo;
     private final JwtTokenProvider jwtProvider;
     private final com.yourowncrm.service.impl.EmailService emailService;
     private final com.yourowncrm.service.impl.ReminderSchedulerService schedulerService;
@@ -33,12 +35,14 @@ public class ReminderAdminController {
     @Autowired
     public ReminderAdminController(ExternalProviderRepository providerRepo,
                                      ReminderTemplateRepository templateRepo,
+                                     VisitStatusRepository visitStatusRepo,
                                      JwtTokenProvider jwtProvider,
                                      com.yourowncrm.service.impl.EmailService emailService,
                                      com.yourowncrm.service.impl.ReminderSchedulerService schedulerService,
                                      com.yourowncrm.service.impl.TenantEmailSettingsService tenantEmailSettings) {
         this.providerRepo = providerRepo;
         this.templateRepo = templateRepo;
+        this.visitStatusRepo = visitStatusRepo;
         this.jwtProvider  = jwtProvider;
         this.emailService = emailService;
         this.schedulerService = schedulerService;
@@ -170,6 +174,11 @@ public class ReminderAdminController {
         requireEmailEnabled(tenantId);
         template.setTenantId(tenantId);
 
+        if (template.getVisitStatusId() != null) {
+            visitStatusRepo.findByIdAndTenantId(template.getVisitStatusId(), tenantId)
+                    .orElseThrow(() -> new ResourceNotFoundException("VisitStatus", template.getVisitStatusId()));
+        }
+
         if (template.getId() != null) {
             ReminderTemplate existing = templateRepo.findByIdAndTenantId(template.getId(), tenantId)
                     .orElseThrow(() -> new ResourceNotFoundException("ReminderTemplate", template.getId()));
@@ -180,6 +189,7 @@ public class ReminderAdminController {
             existing.setBody(template.getBody());
             existing.setTimingValue(template.getTimingValue());
             existing.setTimingUnit(template.getTimingUnit());
+            existing.setVisitStatusId(template.getVisitStatusId());
             existing.setActive(template.isActive());
             return templateRepo.save(existing);
         }

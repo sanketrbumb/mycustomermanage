@@ -40,43 +40,73 @@ class TenantIsolationServiceTest {
     private static final UUID TENANT_A = UUID.fromString("11111111-1111-1111-1111-111111111111");
     private static final UUID TENANT_B = UUID.fromString("22222222-2222-2222-2222-222222222222");
 
-    @Mock private AppointmentRepository      appointmentRepo;
-    @Mock private ResourceRepository         resourceRepo;
-    @Mock private UserRepository             userRepo;
-    @Mock private VisitStatusRepository      statusRepo;
-    @Mock private VisitTypeRepository        visitTypeRepo;
-    @Mock private LocationRepository         locationRepo;
-    @Mock private CustomerRepository         customerRepo;
-    @Mock private ResourceScheduleRepository scheduleRepo;
-    @Mock private ApptChargeRepository       apptChargeRepo;
-    @Mock private AuditLogService            auditLogService;
+    @Mock
+    private AppointmentRepository appointmentRepo;
+    @Mock
+    private ResourceRepository resourceRepo;
+    @Mock
+    private UserRepository userRepo;
+    @Mock
+    private VisitStatusRepository statusRepo;
+    @Mock
+    private VisitTypeRepository visitTypeRepo;
+    @Mock
+    private LocationRepository locationRepo;
+    @Mock
+    private CustomerRepository customerRepo;
+    @Mock
+    private ResourceScheduleRepository scheduleRepo;
+    @Mock
+    private ApptChargeRepository apptChargeRepo;
+    @Mock
+    private AuditLogService auditLogService;
 
-    @InjectMocks private AppointmentServiceImpl appointmentService;
+    @InjectMocks
+    private AppointmentServiceImpl appointmentService;
 
-    @Mock private InvoiceRepository    invoiceRepo;
-    @Mock private PaymentRepository    paymentRepo;
-    @Mock private ChargeCodeRepository   chargeCodeRepo;
-    @Mock private RefundRepository       refundRepo;
-    @Mock private DiscountCodeRepository discountCodeRepo;
+    @Mock
+    private InvoiceRepository invoiceRepo;
+    @Mock
+    private PaymentRepository paymentRepo;
+    @Mock
+    private ChargeCodeRepository chargeCodeRepo;
+    @Mock
+    private RefundRepository refundRepo;
+    @Mock
+    private DiscountCodeRepository discountCodeRepo;
 
-    @InjectMocks private BillingServiceImpl billingService;
+    @InjectMocks
+    private BillingServiceImpl billingService;
 
-    @InjectMocks private ResourceServiceImpl  resourceService;
-    @InjectMocks private VisitTypeServiceImpl visitTypeService;
-    @InjectMocks private LocationServiceImpl  locationService;
+    @InjectMocks
+    private ResourceServiceImpl resourceService;
+    @InjectMocks
+    private VisitTypeServiceImpl visitTypeService;
+    @InjectMocks
+    private LocationServiceImpl locationService;
 
-    @Mock private TenantRepository tenantRepo;
-    @Mock private PasswordEncoder  passwordEncoder;
-    @InjectMocks private UserServiceImpl userService;
+    @Mock
+    private TenantRepository tenantRepo;
+    @Mock
+    private PasswordEncoder passwordEncoder;
+    @InjectMocks
+    private UserServiceImpl userService;
 
-    @Mock private ReminderTemplateRepository reminderTemplateRepo;
-    @Mock private EmailService               emailService;
-    @InjectMocks private ReminderSchedulerService reminderSchedulerService;
+    @Mock
+    private ReminderTemplateRepository reminderTemplateRepo;
+    @Mock
+    private EmailService emailService;
+    @InjectMocks
+    private ReminderSchedulerService reminderSchedulerService;
 
-    @Mock private TenantStripeSettingsRepository stripeSettingsRepo;
-    @Mock private com.yourowncrm.service.impl.GoogleCloudKmsService kmsService;
-    @Mock private org.springframework.core.env.Environment springEnv;
-    @InjectMocks private TenantStripeSettingsService tenantStripeSettingsService;
+    @Mock
+    private TenantStripeSettingsRepository stripeSettingsRepo;
+    @Mock
+    private com.yourowncrm.service.impl.GoogleCloudKmsService kmsService;
+    @Mock
+    private org.springframework.core.env.Environment springEnv;
+    @InjectMocks
+    private TenantStripeSettingsService tenantStripeSettingsService;
 
     @AfterEach
     void clearSecurityContext() {
@@ -99,7 +129,8 @@ class TenantIsolationServiceTest {
     void appointmentCreate_rejectsCrossTenantResource() {
         AppointmentRequest req = validApptRequest();
         req.setResourceId(99L);
-        when(customerRepo.findByIdAndTenantId(req.getCustomerId(), TENANT_A)).thenReturn(Optional.of(customer(TENANT_A, 10L)));
+        when(customerRepo.findByIdAndTenantId(req.getCustomerId(), TENANT_A))
+                .thenReturn(Optional.of(customer(TENANT_A, 10L)));
         when(resourceRepo.findByIdAndTenantId(99L, TENANT_A)).thenReturn(Optional.empty());
 
         assertThrows(ResourceNotFoundException.class,
@@ -175,7 +206,8 @@ class TenantIsolationServiceTest {
         verify(appointmentRepo).findConflictingByResource(eq(TENANT_A), eq(20L), eq(req.getApptDate()),
                 eq(req.getStartTime()), eq(req.getEndTime()), eq(-1L));
         verify(apptChargeRepo).deleteByAppointmentIdAndTenantIdAndSource(500L, TENANT_A, "VISIT_TYPE");
-        verify(auditLogService).record(eq(TENANT_A), eq("CREATED"), eq("APPOINTMENT"), eq(500L), eq(1L), isNull(), anyMap());
+        verify(auditLogService).record(eq(TENANT_A), eq("CREATED"), eq("APPOINTMENT"), eq(500L), eq(1L), isNull(),
+                anyMap());
     }
 
     @Test
@@ -223,13 +255,15 @@ class TenantIsolationServiceTest {
         when(appointmentRepo.save(any(Appointment.class))).thenAnswer(inv -> inv.getArgument(0));
 
         appointmentService.update(TENANT_A, 500L, 2L, req);
-        verify(auditLogService).record(eq(TENANT_A), eq("UPDATED"), eq("APPOINTMENT"), eq(500L), eq(2L), anyMap(), anyMap());
+        verify(auditLogService).record(eq(TENANT_A), eq("UPDATED"), eq("APPOINTMENT"), eq(500L), eq(2L), anyMap(),
+                anyMap());
 
         when(statusRepo.findByTenantIdAndNameIgnoreCase(TENANT_A, "Cancelled")).thenReturn(Optional.of(cancelled));
         appointmentService.cancel(TENANT_A, 500L, 3L);
         assertEquals(3L, existing.getDeletedBy());
         assertNotNull(existing.getDeletedAt());
-        verify(auditLogService).record(eq(TENANT_A), eq("DELETED"), eq("APPOINTMENT"), eq(500L), eq(3L), anyMap(), anyMap());
+        verify(auditLogService).record(eq(TENANT_A), eq("DELETED"), eq("APPOINTMENT"), eq(500L), eq(3L), anyMap(),
+                anyMap());
     }
 
     @Test
@@ -386,12 +420,14 @@ class TenantIsolationServiceTest {
         when(userRepo.findByIdAndTenantId(1L, TENANT_A)).thenReturn(Optional.of(user(TENANT_A, 1L, UserRole.MANAGER)));
         when(invoiceRepo.save(any(Invoice.class))).thenAnswer(inv -> {
             Invoice saved = inv.getArgument(0);
-            if (saved.getId() == null) saved.setId(300L);
+            if (saved.getId() == null)
+                saved.setId(300L);
             return saved;
         });
 
         billingService.createInvoice(TENANT_A, req, 1L);
-        verify(auditLogService).record(eq(TENANT_A), eq("CREATED"), eq("INVOICE"), eq(300L), eq(1L), isNull(), anyMap());
+        verify(auditLogService).record(eq(TENANT_A), eq("CREATED"), eq("INVOICE"), eq(300L), eq(1L), isNull(),
+                anyMap());
 
         Invoice existingInv = invoice(TENANT_A, 300L, new BigDecimal("100.00"), BigDecimal.ZERO);
         existingInv.setCustomer(cust);
@@ -402,11 +438,13 @@ class TenantIsolationServiceTest {
         InvoiceRequest editReq = validInvoiceRequest();
         editReq.setNotes("Updated note");
         billingService.updateInvoice(TENANT_A, 300L, editReq, 2L);
-        verify(auditLogService).record(eq(TENANT_A), eq("UPDATED"), eq("INVOICE"), eq(300L), eq(2L), anyMap(), anyMap());
+        verify(auditLogService).record(eq(TENANT_A), eq("UPDATED"), eq("INVOICE"), eq(300L), eq(2L), anyMap(),
+                anyMap());
 
         billingService.voidInvoice(TENANT_A, 300L, 3L);
         assertEquals(InvoiceStatus.VOID, existingInv.getStatus());
-        verify(auditLogService).record(eq(TENANT_A), eq("DELETED"), eq("INVOICE"), eq(300L), eq(3L), anyMap(), anyMap());
+        verify(auditLogService).record(eq(TENANT_A), eq("DELETED"), eq("INVOICE"), eq(300L), eq(3L), anyMap(),
+                anyMap());
 
         PaymentRequest payReq = new PaymentRequest();
         payReq.setCustomerId(10L);
@@ -415,12 +453,14 @@ class TenantIsolationServiceTest {
         when(paymentRepo.nextPaymentNumber()).thenReturn(7L);
         when(paymentRepo.save(any(Payment.class))).thenAnswer(inv -> {
             Payment saved = inv.getArgument(0);
-            if (saved.getId() == null) saved.setId(400L);
+            if (saved.getId() == null)
+                saved.setId(400L);
             return saved;
         });
 
         billingService.postPayment(TENANT_A, payReq, 4L);
-        verify(auditLogService).record(eq(TENANT_A), eq("CREATED"), eq("PAYMENT"), eq(400L), eq(4L), isNull(), anyMap());
+        verify(auditLogService).record(eq(TENANT_A), eq("CREATED"), eq("PAYMENT"), eq(400L), eq(4L), isNull(),
+                anyMap());
     }
 
     @Test
@@ -445,7 +485,8 @@ class TenantIsolationServiceTest {
         when(userRepo.findByIdAndTenantId(1L, TENANT_A)).thenReturn(Optional.empty());
         when(invoiceRepo.save(any(Invoice.class))).thenAnswer(inv -> {
             Invoice saved = inv.getArgument(0);
-            if (saved.getId() == null) saved.setId(301L);
+            if (saved.getId() == null)
+                saved.setId(301L);
             return saved;
         });
 
@@ -455,7 +496,8 @@ class TenantIsolationServiceTest {
         assertEquals(new BigDecimal("100.00"), invResp.getDiscountAmount());
         assertEquals("SAVE150", invResp.getDiscountCode());
 
-        // Now test payment discount propagation (custom adjusted flat $20 discount + $50 payment -> $30 balance)
+        // Now test payment discount propagation (custom adjusted flat $20 discount +
+        // $50 payment -> $30 balance)
         Invoice inv = new Invoice();
         inv.setId(302L);
         inv.setTenantId(TENANT_A);
@@ -508,16 +550,15 @@ class TenantIsolationServiceTest {
     @Test
     void resourceAndVisitTypeAndLocation_rejectCrossTenantReferences() {
         when(locationRepo.findByIdAndTenantId(99L, TENANT_A)).thenReturn(Optional.empty());
-        assertThrows(ResourceNotFoundException.class, () ->
-                resourceService.create(TENANT_A, Map.of("locationId", 99L, "name", "Room 1")));
+        assertThrows(ResourceNotFoundException.class,
+                () -> resourceService.create(TENANT_A, Map.of("locationId", 99L, "name", "Room 1")));
 
         when(chargeCodeRepo.findByIdAndTenantId(99L, TENANT_A)).thenReturn(Optional.empty());
-        assertThrows(ResourceNotFoundException.class, () ->
-                visitTypeService.create(TENANT_A, Map.of("name", "Facial", "chargeCodeId", 99L)));
+        assertThrows(ResourceNotFoundException.class,
+                () -> visitTypeService.create(TENANT_A, Map.of("name", "Facial", "chargeCodeId", 99L)));
 
         when(locationRepo.findByIdAndTenantId(99L, TENANT_A)).thenReturn(Optional.empty());
-        assertThrows(ResourceNotFoundException.class, () ->
-                locationService.getById(TENANT_A, 99L));
+        assertThrows(ResourceNotFoundException.class, () -> locationService.getById(TENANT_A, 99L));
     }
 
     @Test
@@ -634,14 +675,14 @@ class TenantIsolationServiceTest {
                 "tenantId", TENANT_A.toString(),
                 "customerId", "10",
                 "invoiceIds", "100",
-                "paymentMethod", "STRIPE_TERMINAL"
-        ));
+                "paymentMethod", "STRIPE_TERMINAL"));
 
         com.yourowncrm.service.BillingService mockBilling = mock(com.yourowncrm.service.BillingService.class);
         com.yourowncrm.service.payment.StripeConnectService svc = new com.yourowncrm.service.payment.StripeConnectService(
                 tenantRepo, invoiceRepo, appointmentRepo, paymentRepo, tenantStripeSettingsService, mockBilling);
 
-        when(paymentRepo.findByTenantIdAndProcessorPaymentIntentId(TENANT_A, "pi_test_123456")).thenReturn(Optional.empty());
+        when(paymentRepo.findByTenantIdAndProcessorPaymentIntentId(TENANT_A, "pi_test_123456"))
+                .thenReturn(Optional.empty());
         when(paymentRepo.findByTenantIdAndReference(TENANT_A, "pi_test_123456"))
                 .thenReturn(Optional.empty())
                 .thenReturn(Optional.of(new Payment()));
@@ -651,12 +692,10 @@ class TenantIsolationServiceTest {
         Payment recorded = svc.recordSucceededIntent(TENANT_A, 7L, pi);
         assertEquals("STRIPE_DIRECT", recorded.getProcessor());
         assertEquals("pi_test_123456", recorded.getProcessorPaymentIntentId());
-        verify(mockBilling).postPayment(eq(TENANT_A), argThat(r ->
-                r.isStripeVerified()
+        verify(mockBilling).postPayment(eq(TENANT_A), argThat(r -> r.isStripeVerified()
                 && r.getMethod() == PaymentMethod.STRIPE_TERMINAL
                 && "pi_test_123456".equals(r.getReference())
-                && new java.math.BigDecimal("125.00").compareTo(r.getAmount()) == 0
-        ), eq(7L));
+                && new java.math.BigDecimal("125.00").compareTo(r.getAmount()) == 0), eq(7L));
     }
 
     @Test
@@ -678,14 +717,14 @@ class TenantIsolationServiceTest {
                 "tenantId", TENANT_A.toString(),
                 "customerId", "10",
                 "appointmentId", "500",
-                "paymentMethod", "STRIPE_ONLINE"
-        ));
+                "paymentMethod", "STRIPE_ONLINE"));
 
         com.yourowncrm.service.BillingService mockBilling = mock(com.yourowncrm.service.BillingService.class);
         com.yourowncrm.service.payment.StripeConnectService svc = new com.yourowncrm.service.payment.StripeConnectService(
                 tenantRepo, invoiceRepo, appointmentRepo, paymentRepo, tenantStripeSettingsService, mockBilling);
 
-        when(paymentRepo.findByTenantIdAndProcessorPaymentIntentId(TENANT_A, "pi_appt_789")).thenReturn(Optional.empty());
+        when(paymentRepo.findByTenantIdAndProcessorPaymentIntentId(TENANT_A, "pi_appt_789"))
+                .thenReturn(Optional.empty());
         when(paymentRepo.findByTenantIdAndReference(TENANT_A, "pi_appt_789"))
                 .thenReturn(Optional.empty())
                 .thenReturn(Optional.of(new Payment()));
@@ -694,13 +733,11 @@ class TenantIsolationServiceTest {
 
         Payment recorded = svc.recordSucceededIntent(TENANT_A, 7L, pi);
         assertEquals("pi_appt_789", recorded.getProcessorPaymentIntentId());
-        verify(mockBilling).postPayment(eq(TENANT_A), argThat(r ->
-                r.isStripeVerified()
+        verify(mockBilling).postPayment(eq(TENANT_A), argThat(r -> r.isStripeVerified()
                 && Long.valueOf(500L).equals(r.getAppointmentId())
                 && r.getInvoiceIds().isEmpty()
                 && r.getMethod() == PaymentMethod.STRIPE_ONLINE
-                && "pi_appt_789".equals(r.getReference())
-        ), eq(7L));
+                && "pi_appt_789".equals(r.getReference())), eq(7L));
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
@@ -794,5 +831,109 @@ class TenantIsolationServiceTest {
         inv.setPaidAmount(paid);
         inv.setStatus(InvoiceStatus.ISSUED);
         return inv;
+    }
+
+    @Test
+    void reminderScheduler_filtersAppointmentsByTemplateVisitStatusIncludingTerminal() {
+        ReminderTemplateRepository tplRepo = mock(ReminderTemplateRepository.class);
+        AppointmentRepository aRepo = mock(AppointmentRepository.class);
+        MessageDeliveryRepository dRepo = mock(MessageDeliveryRepository.class);
+        TenantRepository tRepo = mock(TenantRepository.class);
+        EmailService eSvc = mock(EmailService.class);
+        TenantEmailSettingsService emailSettings = mock(TenantEmailSettingsService.class);
+
+        ReminderSchedulerService scheduler = new ReminderSchedulerService(
+                tplRepo, aRepo, dRepo, tRepo, eSvc, emailSettings);
+
+        Tenant tenant = new Tenant();
+        tenant.setId(TENANT_A);
+        tenant.setTimezone("UTC");
+        when(emailSettings.isEnabled(TENANT_A)).thenReturn(true);
+        when(tRepo.findById(TENANT_A)).thenReturn(Optional.of(tenant));
+
+        VisitStatus cancelled = new VisitStatus();
+        cancelled.setId(9L);
+        cancelled.setTenantId(TENANT_A);
+        cancelled.setName("Cancelled");
+        cancelled.setTerminal(true);
+
+        VisitStatus pending = new VisitStatus();
+        pending.setId(10L);
+        pending.setTenantId(TENANT_A);
+        pending.setName("Pending");
+        pending.setTerminal(false);
+
+        ReminderTemplate cancelTemplate = new ReminderTemplate();
+        cancelTemplate.setId(101L);
+        cancelTemplate.setTenantId(TENANT_A);
+        cancelTemplate.setName("Cancellation Notice");
+        cancelTemplate.setChannel("EMAIL");
+        cancelTemplate.setLanguageCode("en");
+        cancelTemplate.setSubject("Cancelled");
+        cancelTemplate.setBody("Cancelled body");
+        cancelTemplate.setTimingValue(48);
+        cancelTemplate.setTimingUnit("HOURS");
+        cancelTemplate.setVisitStatusId(9L);
+        cancelTemplate.setActive(true);
+
+        ReminderTemplate legacyTemplate = new ReminderTemplate();
+        legacyTemplate.setId(102L);
+        legacyTemplate.setTenantId(TENANT_A);
+        legacyTemplate.setName("General Reminder");
+        legacyTemplate.setChannel("EMAIL");
+        legacyTemplate.setLanguageCode("en");
+        legacyTemplate.setSubject("Reminder");
+        legacyTemplate.setBody("Reminder body");
+        legacyTemplate.setTimingValue(48);
+        legacyTemplate.setTimingUnit("HOURS");
+        legacyTemplate.setVisitStatusId(null);
+        legacyTemplate.setActive(true);
+
+        when(tplRepo.findByTenantId(TENANT_A)).thenReturn(List.of(cancelTemplate, legacyTemplate));
+
+        Customer cust = customer(TENANT_A, 50L);
+        cust.setEmail("pat@example.com");
+        cust.setOptInEmail(true);
+
+        java.time.ZonedDateTime soon = java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC).plusHours(2);
+
+        Appointment cancelledAppt = new Appointment();
+        cancelledAppt.setId(201L);
+        cancelledAppt.setTenantId(TENANT_A);
+        cancelledAppt.setCustomer(cust);
+        cancelledAppt.setVisitStatus(cancelled);
+        cancelledAppt.setApptDate(soon.toLocalDate());
+        cancelledAppt.setStartTime(soon.toLocalTime());
+
+        Appointment pendingAppt = new Appointment();
+        pendingAppt.setId(202L);
+        pendingAppt.setTenantId(TENANT_A);
+        pendingAppt.setCustomer(cust);
+        pendingAppt.setVisitStatus(pending);
+        pendingAppt.setApptDate(soon.toLocalDate());
+        pendingAppt.setStartTime(soon.toLocalTime());
+
+        when(aRepo.findByDateRange(eq(TENANT_A), any(LocalDate.class), any(LocalDate.class)))
+                .thenReturn(List.of(cancelledAppt, pendingAppt));
+
+        when(dRepo.findForUpdate(anyLong(), anyLong())).thenAnswer(inv -> {
+            MessageDelivery md = new MessageDelivery();
+            md.setAppointmentId(inv.getArgument(0));
+            md.setTemplateId(inv.getArgument(1));
+            md.setStatus("PENDING");
+            md.setAttemptCount(0);
+            return Optional.of(md);
+        });
+        when(eSvc.sendReminderEmail(eq(TENANT_A), eq("pat@example.com"), anyString(), anyString(), anyString()))
+                .thenReturn(true);
+
+        int sent = scheduler.checkAndSendRemindersForTenant(TENANT_A);
+        assertEquals(2, sent);
+        // Cancelled appointment only triggers cancelTemplate (101), not legacyTemplate (102)
+        verify(dRepo).findForUpdate(201L, 101L);
+        verify(dRepo, never()).findForUpdate(201L, 102L);
+        // Pending appointment only triggers legacyTemplate (102), not cancelTemplate (101)
+        verify(dRepo).findForUpdate(202L, 102L);
+        verify(dRepo, never()).findForUpdate(202L, 101L);
     }
 }

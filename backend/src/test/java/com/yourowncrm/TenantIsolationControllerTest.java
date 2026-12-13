@@ -58,6 +58,7 @@ class TenantIsolationControllerTest {
     @Mock private UserRepository             userRepo;
     @Mock private ExternalProviderRepository providerRepo;
     @Mock private ReminderTemplateRepository templateRepo;
+    @Mock private VisitStatusRepository      visitStatusRepo;
     @Mock private EmailService               emailService;
     @Mock private ReminderSchedulerService   schedulerService;
     @Mock private com.yourowncrm.service.impl.TenantEmailSettingsService tenantEmailSettingsService;
@@ -89,7 +90,7 @@ class TenantIsolationControllerTest {
         scheduleController = new ResourceScheduleController(
                 scheduleRepo, locationRepo, resourceRepo, userRepo, jwtProvider);
         reminderAdminController = new ReminderAdminController(
-                providerRepo, templateRepo, jwtProvider, emailService, schedulerService, tenantEmailSettingsService);
+                providerRepo, templateRepo, visitStatusRepo, jwtProvider, emailService, schedulerService, tenantEmailSettingsService);
         publicController = new PublicController(
                 tenantRepo, userRepo, passwordEncoder, rateLimiter, roleSeeder);
         auditLogController = new AuditLogController(

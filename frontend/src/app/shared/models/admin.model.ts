@@ -127,6 +127,7 @@ export interface ReminderTemplate {
   body: string;
   timingValue?: number;
   timingUnit?: "MINUTES" | "HOURS" | "DAYS" | "WEEKS" | string;
+  visitStatusId?: number | null;
   active: boolean;
 }
 

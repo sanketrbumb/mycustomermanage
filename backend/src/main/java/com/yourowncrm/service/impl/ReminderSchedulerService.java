@@ -100,7 +100,7 @@ public class ReminderSchedulerService {
 
         int processed = 0;
         for (Appointment appointment : appointments) {
-            if (appointment.getDeletedAt() != null || appointment.getVisitStatus() == null || appointment.getVisitStatus().isTerminal()) continue;
+            if (appointment.getDeletedAt() != null || appointment.getVisitStatus() == null) continue;
             Customer customer = appointment.getCustomer();
             if (customer == null) continue;
             LocalDateTime appointmentLocal = LocalDateTime.of(appointment.getApptDate(), appointment.getStartTime());
@@ -115,6 +115,13 @@ public class ReminderSchedulerService {
                         .findFirst()
                         .orElseGet(() -> group.stream().filter(t -> "en".equalsIgnoreCase(t.getLanguageCode())).findFirst().orElse(null));
                 if (selected == null) continue;
+
+                // Match appointment status when template specifies one; otherwise keep default non-terminal guard.
+                if (selected.getVisitStatusId() != null) {
+                    if (!selected.getVisitStatusId().equals(appointment.getVisitStatus().getId())) continue;
+                } else if (appointment.getVisitStatus().isTerminal()) {
+                    continue;
+                }
 
                 int leadMinutes = calculateLeadMinutes(selected);
                 Instant scheduledAt = appointmentInstant.minus(Duration.ofMinutes(leadMinutes));

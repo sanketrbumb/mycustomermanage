@@ -574,6 +574,8 @@ public class BillingServiceImpl implements BillingService {
             r.customerId       = p.getCustomer().getId();
             r.customerFullName = p.getCustomer().getFirstName() + " " + p.getCustomer().getLastName();
             r.amount           = p.getAmount();
+            r.discountAmount   = p.getDiscountAmount();
+            r.discountCode     = p.getDiscountCode();
             r.method           = p.getMethod() != null ? p.getMethod().name() : null;
             r.reference        = p.getReference();
             r.paymentDate      = p.getPaymentDate();
@@ -581,14 +583,45 @@ public class BillingServiceImpl implements BillingService {
             r.invoiceNumbers   = p.getInvoiceLinks().stream()
                 .map(l -> l.getInvoice().getInvoiceNumber())
                 .toList();
-            if (p.getAppointment() != null && p.getAppointment().getResource() != null) {
-                r.resourceName = p.getAppointment().getResource().getName();
+            if (p.getAppointment() != null) {
+                Appointment appt = p.getAppointment();
+                r.appointmentId = appt.getId();
+                r.chargeAmount  = appt.getChargeAmount();
+                if (appt.getResource() != null) {
+                    r.resourceName = appt.getResource().getName();
+                }
+                Location loc = appt.getLocation() != null
+                        ? appt.getLocation()
+                        : (appt.getResource() != null ? appt.getResource().getLocation() : null);
+                if (loc != null) {
+                    r.locationName = loc.getName();
+                    r.locationAddress = formatLocationAddress(loc);
+                }
+            }
+            if (r.chargeAmount == null && !p.getInvoiceLinks().isEmpty()) {
+                r.chargeAmount = p.getInvoiceLinks().stream()
+                        .map(l -> l.getInvoice().getGrossAmount())
+                        .filter(Objects::nonNull)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
             }
             if (p.getCreatedBy() != null) {
                 r.postedBy = p.getCreatedBy().getFirstName() + " " + p.getCreatedBy().getLastName();
             }
             return r;
         }).toList();
+    }
+
+    private String formatLocationAddress(Location loc) {
+        List<String> parts = new ArrayList<>();
+        if (loc.getAddress1() != null && !loc.getAddress1().isBlank()) parts.add(loc.getAddress1().trim());
+        String cityStateZip = java.util.stream.Stream.of(
+                loc.getCity(),
+                java.util.stream.Stream.of(loc.getState(), loc.getZip())
+                        .filter(s -> s != null && !s.isBlank())
+                        .collect(Collectors.joining(" "))
+        ).filter(s -> s != null && !s.isBlank()).collect(Collectors.joining(", "));
+        if (!cityStateZip.isBlank()) parts.add(cityStateZip);
+        return String.join(", ", parts);
     }
 
     // ── REPORTING ────────────────────────────────────────────────────────────

@@ -491,6 +491,49 @@ Project: Your Own CRM (c:\Git\yourowncrm-git-ready\yourowncrm)
    - Verified with `mvn -f backend/pom.xml -o clean test`: 31 tests run,
      0 failures, 0 errors, 0 skipped (BUILD SUCCESS).
 
+23. PAYMENT RECEIPT WITH APPOINTMENT LOCATION & CHARGE/PAYMENT DETAILS
+   - Updated `PaymentResponse` (`PaymentResponse.java`) and
+     `BillingServiceImpl.getPayments()` to populate `appointmentId`,
+     `locationName`, `locationAddress` (resolved from `appointment.location` or
+     `appointment.resource.location`), `chargeAmount`, `discountAmount`, and
+     `discountCode`.
+   - Updated **Billing → Payments** receipt preview & `printReceipt()`
+     (`payment-form.component.ts`) to display the Location Name & Address at
+     the top, followed by charge, discount, and payment details.
+   - Added a **🖨 Print Receipt** button and `printReceipt()` method to
+     **Appointment → Collect Payment** (`QuickPayDialogComponent` in
+     `appointment-dialog.component.ts`), printing Location Name & Address at
+     the top along with patient info, itemized charges table, discount, payment
+     method/reference, paid amount, and final outstanding balance.
+   - Verified with `mvn -f backend/pom.xml -o clean test` (31 tests run, 0
+     failures, 0 errors, 0 skipped, BUILD SUCCESS) and
+     `ng build --configuration=development`.
+
+24. Appointment-Status-Based Email Messenger Templates
+   - Added Flyway migration `V38__messenger_template_visit_status.sql` to
+     insert the `Pending` status into `visit_statuses` (`color_hex = '#ffffff'`,
+     `sort_order = 1`, `is_chargeable = TRUE`, `is_terminal = FALSE`) for each
+     tenant if not already present, and added `visit_status_id` with a
+     composite tenant-scoped FK to `reminder_templates`.
+   - Updated `ReminderTemplate` (`ReminderTemplate.java`) and
+     `ReminderAdminController.saveTemplate()` (`ReminderAdminController.java`)
+     to persist and validate `visitStatusId` within the caller's tenant.
+   - Updated `ReminderSchedulerService.processTenant()` so templates with a
+     configured `visitStatusId` match appointments with that exact visit status
+     (including terminal statuses such as `Cancelled` or `Rescheduled`), while
+     legacy templates without a `visitStatusId` retain the default non-terminal
+     guard.
+   - Updated `ReminderTemplate` interface (`admin.model.ts`) and Admin Settings
+     Reminder Templates UI (`settings.component.ts`) to load `VisitStatus`
+     options, display an Appointment Status selector in the template modal, and
+     show the configured status badge in the templates table.
+   - Added unit test `reminderScheduler_filtersAppointmentsByTemplateVisitStatusIncludingTerminal`
+     in `TenantIsolationServiceTest.java`; verified with
+     `mvn -f backend/pom.xml -o clean test` (32 tests run, 0 failures, 0
+     errors, 0 skipped, BUILD SUCCESS) and
+     `npm.cmd --prefix frontend run build -- --configuration=development`
+     (10.422s).
+
 
 
 

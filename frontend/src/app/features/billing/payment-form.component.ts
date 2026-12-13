@@ -16,11 +16,17 @@ interface Payment {
   customerId: number;
   customerFullName: string;
   amount: number;
+  chargeAmount?: number;
+  discountAmount?: number;
+  discountCode?: string;
   method: string;
   reference: string;
   paymentDate: string;
   invoiceNumbers: string[];
   notes?: string;
+  appointmentId?: number;
+  locationName?: string;
+  locationAddress?: string;
   resourceName?: string;
   postedBy?: string;
 }
@@ -467,39 +473,54 @@ interface Payment {
           </div>
           <div class="modal-body">
             @if (receiptPayment()) {
-              <div style="font-family:Georgia,serif;max-width:420px;margin:0 auto;">
-                <div style="text-align:center;margin-bottom:16px;">
-                  <h2 style="font-size:20px;color:var(--jade);">✿ Your Own CRM</h2>
-                  <p style="font-size:12px;color:var(--ink-light);">Payment Receipt</p>
+              <div style="font-family:Georgia,serif;max-width:440px;margin:0 auto;">
+                <div style="text-align:center;margin-bottom:14px;">
+                  <h2 style="font-size:20px;color:var(--jade);margin:0;">{{ receiptPayment()!.locationName || "Your Own CRM" }}</h2>
+                  @if (receiptPayment()!.locationAddress) {
+                    <p style="font-size:12px;color:var(--ink-mid);margin:3px 0 0;">{{ receiptPayment()!.locationAddress }}</p>
+                  }
+                  <p style="font-size:11px;color:var(--ink-light);margin:4px 0 0;text-transform:uppercase;letter-spacing:.08em;">Payment Receipt</p>
                 </div>
                 <hr style="border:1px solid var(--stone-mid);"/>
-                <table style="width:100%;font-size:13px;margin:12px 0;">
+                <table style="width:100%;font-size:13px;margin:10px 0;">
                   <tr>
                     <td><strong>Payment #:</strong></td>
-                    <td>{{ receiptPayment()!.paymentNumber }}</td>
+                    <td style="text-align:right;">{{ receiptPayment()!.paymentNumber }}</td>
                   </tr>
                   <tr>
                     <td><strong>Date:</strong></td>
-                    <td>{{ receiptPayment()!.paymentDate | date:"mediumDate" }}</td>
+                    <td style="text-align:right;">{{ receiptPayment()!.paymentDate | date:"mediumDate" }}</td>
                   </tr>
                   <tr>
                     <td><strong>Customer:</strong></td>
-                    <td>{{ receiptPayment()!.customerFullName }}</td>
+                    <td style="text-align:right;">{{ receiptPayment()!.customerFullName }}</td>
                   </tr>
                   <tr>
                     <td><strong>Method:</strong></td>
-                    <td>{{ receiptPayment()!.method }}</td>
+                    <td style="text-align:right;">{{ methodLabel(receiptPayment()!.method) }}</td>
                   </tr>
                   @if (receiptPayment()!.reference) {
                     <tr>
                       <td><strong>Reference:</strong></td>
-                      <td>{{ receiptPayment()!.reference }}</td>
+                      <td style="text-align:right;">{{ receiptPayment()!.reference }}</td>
                     </tr>
                   }
                   @if (receiptPayment()!.invoiceNumbers.length) {
                     <tr>
                       <td><strong>Invoice(s):</strong></td>
-                      <td>{{ receiptPayment()!.invoiceNumbers.join(", ") }}</td>
+                      <td style="text-align:right;">{{ receiptPayment()!.invoiceNumbers.join(", ") }}</td>
+                    </tr>
+                  }
+                  @if (receiptPayment()!.chargeAmount != null) {
+                    <tr>
+                      <td><strong>Total Charge:</strong></td>
+                      <td style="text-align:right;">{{ receiptPayment()!.chargeAmount | currency }}</td>
+                    </tr>
+                  }
+                  @if (receiptPayment()!.discountAmount && receiptPayment()!.discountAmount! > 0) {
+                    <tr>
+                      <td><strong>Discount{{ receiptPayment()!.discountCode ? (' (' + receiptPayment()!.discountCode + ')') : '' }}:</strong></td>
+                      <td style="text-align:right;color:var(--jade);">−{{ receiptPayment()!.discountAmount | currency }}</td>
                     </tr>
                   }
                 </table>
@@ -509,7 +530,7 @@ interface Payment {
                   <span>{{ receiptPayment()!.amount | currency }}</span>
                 </div>
                 <p style="text-align:center;font-size:11px;color:var(--ink-light);margin-top:12px;">
-                  Thank you for choosing Your Own CRM.
+                  Thank you for your visit.
                 </p>
               </div>
             }
@@ -1192,26 +1213,32 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
   printReceipt() {
     const p = this.receiptPayment();
     if (!p) return;
+    const fmt = (v: number) => Number(v || 0).toLocaleString("en-US", { style: "currency", currency: "USD" });
     const w = window.open("", "_blank")!;
     w.document.write(`<!DOCTYPE html><html><head><title>Receipt ${p.paymentNumber}</title></head>
-      <body style="font-family:Georgia,serif;padding:30px;max-width:480px;margin:0 auto;">
-        <h2 style="color:#1a4a3a;text-align:center;">✿ Your Own CRM</h2>
-        <p style="text-align:center;color:#7a7a7a;font-size:12px;">Payment Receipt</p>
+      <body style="font-family:Georgia,serif;padding:30px;max-width:480px;margin:0 auto;color:#1f2937;">
+        <div style="text-align:center;margin-bottom:14px;">
+          <h2 style="color:#1a4a3a;margin:0;">${p.locationName || "Your Own CRM"}</h2>
+          ${p.locationAddress ? `<p style="margin:4px 0 0;color:#4b5563;font-size:12px;">${p.locationAddress}</p>` : ""}
+          <p style="margin:6px 0 0;color:#7a7a7a;font-size:11px;text-transform:uppercase;letter-spacing:.08em;">Payment Receipt</p>
+        </div>
         <hr style="border:1px solid #e8dfd6;"/>
-        <table style="width:100%;font-size:13px;margin:12px 0;">
-          <tr><td><b>Payment #:</b></td><td>${p.paymentNumber}</td></tr>
-          <tr><td><b>Date:</b></td><td>${p.paymentDate}</td></tr>
-          <tr><td><b>Customer:</b></td><td>${p.customerFullName}</td></tr>
-          <tr><td><b>Method:</b></td><td>${p.method}</td></tr>
-          ${p.reference ? `<tr><td><b>Reference:</b></td><td>${p.reference}</td></tr>` : ""}
-          ${p.invoiceNumbers.length ? `<tr><td><b>Invoice(s):</b></td><td>${p.invoiceNumbers.join(", ")}</td></tr>` : ""}
+        <table style="width:100%;font-size:13px;margin:12px 0;border-collapse:collapse;">
+          <tr><td style="padding:3px 0;"><b>Payment #:</b></td><td style="text-align:right;">${p.paymentNumber}</td></tr>
+          <tr><td style="padding:3px 0;"><b>Date:</b></td><td style="text-align:right;">${p.paymentDate}</td></tr>
+          <tr><td style="padding:3px 0;"><b>Customer:</b></td><td style="text-align:right;">${p.customerFullName}</td></tr>
+          <tr><td style="padding:3px 0;"><b>Method:</b></td><td style="text-align:right;">${this.methodLabel(p.method)}</td></tr>
+          ${p.reference ? `<tr><td style="padding:3px 0;"><b>Reference:</b></td><td style="text-align:right;">${p.reference}</td></tr>` : ""}
+          ${p.invoiceNumbers?.length ? `<tr><td style="padding:3px 0;"><b>Invoice(s):</b></td><td style="text-align:right;">${p.invoiceNumbers.join(", ")}</td></tr>` : ""}
+          ${p.chargeAmount != null ? `<tr><td style="padding:3px 0;"><b>Total Charge:</b></td><td style="text-align:right;">${fmt(p.chargeAmount)}</td></tr>` : ""}
+          ${p.discountAmount && p.discountAmount > 0 ? `<tr><td style="padding:3px 0;"><b>Discount${p.discountCode ? ` (${p.discountCode})` : ""}:</b></td><td style="text-align:right;color:#1a4a3a;">−${fmt(p.discountAmount)}</td></tr>` : ""}
         </table>
         <hr style="border:1px solid #e8dfd6;"/>
         <div style="display:flex;justify-content:space-between;font-size:18px;font-weight:700;color:#1a4a3a;padding:12px 0;">
           <span>Amount Paid</span>
-          <span>${p.amount.toLocaleString("en-US",{style:"currency",currency:"USD"})}</span>
+          <span>${fmt(p.amount)}</span>
         </div>
-        <p style="text-align:center;font-size:11px;color:#7a7a7a;margin-top:12px;">Thank you for choosing Your Own CRM.</p>
+        <p style="text-align:center;font-size:11px;color:#7a7a7a;margin-top:12px;">Thank you for your visit.</p>
         <script>window.onload=()=>window.print();</script>
       </body></html>`);
     w.document.close();

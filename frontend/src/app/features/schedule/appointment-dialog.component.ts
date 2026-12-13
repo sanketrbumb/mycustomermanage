@@ -685,7 +685,12 @@ export class AppointmentDialogComponent implements OnInit {
           const payRef = this.dialog.open(QuickPayDialogComponent, {
             width: "920px",
             maxWidth: "96vw",
-            data: { appointment: appt, paidAmount: this.paidAmount() },
+            data: {
+              appointment: appt,
+              paidAmount: this.paidAmount(),
+              locations: this.data.locations ?? [],
+              activeResources: this.data.activeResources ?? [],
+            },
             disableClose: false,
           });
 
@@ -1361,7 +1366,7 @@ export class AuditLogsDialogComponent implements OnInit {
               <div class="env-tag">PATIENT</div>
               <div class="env-name">{{ customerFullName() }}</div>
               <div class="env-dob">
-                DOB: {{ customerInfo()?.dateOfBirth ? (customerInfo()!.dateOfBirth | date:"mediumDate") : "—" }}
+                DOB: {{ customerInfo()?.dob ? (customerInfo()!.dob | date:"mediumDate") : "—" }}
               </div>
               <div class="env-addr">
                 @for (line of customerAddressLines(); track $index) {
@@ -1552,6 +1557,7 @@ export class AuditLogsDialogComponent implements OnInit {
         <div style="flex:1;font-size:12px;color:var(--ink-light);">
           Net Due: <strong>{{ netAfterDiscount() | currency }}</strong>
         </div>
+        <button class="btn btn-outline" type="button" (click)="printReceipt()">🖨 Print Receipt</button>
         <button class="btn btn-ghost" (click)="closeDialog()">Cancel</button>
         @if (method === 'STRIPE_ONLINE') {
           @if (!stripeOnlineReady()) {
@@ -1622,6 +1628,7 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
 
   discountCodes = signal<DiscountCode[]>([]);
   customerInfo = signal<Customer | null>(null);
+  apptLocation = signal<Location | null>(null);
   chargeRows = signal<Array<{ description: string; chargeCode: string; quantity: number; unitPrice: number; totalPrice: number }>>([]);
   selectedDiscountCodeId: number | null = null;
   discountCode = "";
@@ -1678,6 +1685,8 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
         error: () => { }
       });
     }
+
+    this.resolveAppointmentLocation();
 
     const apptId = this.data?.appointment?.id;
     if (!apptId) return;
@@ -1738,6 +1747,127 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
   finalOutstandingAmount(): number {
     const paid = Math.max(0, Number(this.amount) || 0);
     return Number(Math.max(0, this.netAfterDiscount() - paid).toFixed(2));
+  }
+
+  private resolveAppointmentLocation() {
+    const appt = this.data?.appointment;
+    if (!appt) return;
+    const directLocId = appt.locationId ?? null;
+    const resources: Resource[] = this.data?.activeResources ?? [];
+    const matchedRes = appt.resourceId ? resources.find(r => r.id === appt.resourceId) : null;
+    const targetLocId = directLocId ?? matchedRes?.locationId ?? null;
+    const passedLocs: Location[] = this.data?.locations ?? [];
+
+    if (passedLocs.length && targetLocId) {
+      const found = passedLocs.find(l => l.id === targetLocId);
+      if (found) { this.apptLocation.set(found); return; }
+    }
+    this.http.get<Location[]>(`${environment.apiUrl}/locations`).subscribe({
+      next: locs => {
+        const list = locs || [];
+        let found = targetLocId ? list.find(l => l.id === targetLocId) : undefined;
+        if (!found && appt.locationName) {
+          found = list.find(l => l.name === appt.locationName);
+        }
+        if (found) this.apptLocation.set(found);
+      },
+      error: () => {}
+    });
+  }
+
+  private quickPayMethodLabel(m: string): string {
+    switch (m) {
+      case "CARD": return "Credit / Debit Card (External)";
+      case "STRIPE_ONLINE": return "Stripe – Online";
+      case "STRIPE_TERMINAL": return "Stripe – Terminal";
+      case "CASH": return "Cash";
+      case "CHECK": return "Check";
+      case "TRANSFER": return "Online / ACH";
+      default: return m;
+    }
+  }
+
+  printReceipt() {
+    const appt = this.data?.appointment;
+    const loc = this.apptLocation();
+    const locName = loc?.name || appt?.locationName || "Your Own CRM";
+    const locAddr = loc
+      ? [loc.address1, [loc.city, [loc.state, loc.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")]
+          .filter(Boolean).join(", ")
+      : "";
+    const fmt = (v: number) => Number(v || 0).toLocaleString("en-US", { style: "currency", currency: "USD" });
+    const rows = this.chargeRows();
+    const rowsHtml = rows.length
+      ? rows.map(r => `<tr>
+          <td style="padding:4px 6px;border-bottom:1px solid #eee;">${r.chargeCode || "—"}</td>
+          <td style="padding:4px 6px;border-bottom:1px solid #eee;">${r.description}</td>
+          <td style="padding:4px 6px;border-bottom:1px solid #eee;text-align:right;">${r.quantity}</td>
+          <td style="padding:4px 6px;border-bottom:1px solid #eee;text-align:right;">${fmt(r.totalPrice)}</td>
+        </tr>`).join("")
+      : `<tr>
+          <td style="padding:4px 6px;border-bottom:1px solid #eee;">—</td>
+          <td style="padding:4px 6px;border-bottom:1px solid #eee;">${appt?.visitTypeName || "Visit Charge"}</td>
+          <td style="padding:4px 6px;border-bottom:1px solid #eee;text-align:right;">1</td>
+          <td style="padding:4px 6px;border-bottom:1px solid #eee;text-align:right;">${fmt(this.chargeAmount)}</td>
+        </tr>`;
+    const disc = this.computedDiscountAmount();
+    const paid = Math.max(0, Number(this.amount) || 0);
+    const refVal = this.isStripeMethod() ? this.stripeVerifiedRef() : this.reference;
+    const custAddr = this.customerAddressLines().join(", ");
+    const custDob = this.customerInfo()?.dob ? new Date(this.customerInfo()!.dob!).toLocaleDateString() : "";
+
+    const w = window.open("", "_blank");
+    if (!w) return;
+    w.document.write(`<!DOCTYPE html><html><head><title>Receipt - ${this.customerFullName()}</title></head>
+      <body style="font-family:Georgia,serif;padding:28px;max-width:540px;margin:0 auto;color:#1f2937;">
+        <div style="text-align:center;margin-bottom:14px;">
+          <h2 style="color:#1a4a3a;margin:0;">${locName}</h2>
+          ${locAddr ? `<p style="margin:4px 0 0;color:#4b5563;font-size:12px;">${locAddr}</p>` : ""}
+          ${loc?.phone ? `<p style="margin:2px 0 0;color:#6b7280;font-size:11px;">${loc.phone}</p>` : ""}
+          <p style="margin:6px 0 0;color:#7a7a7a;font-size:11px;text-transform:uppercase;letter-spacing:.08em;">Payment Receipt</p>
+        </div>
+        <hr style="border:1px solid #e8dfd6;"/>
+        <div style="display:flex;justify-content:space-between;font-size:12px;margin:10px 0;gap:12px;">
+          <div>
+            <div><b>Patient:</b> ${this.customerFullName()}</div>
+            ${custDob ? `<div><b>DOB:</b> ${custDob}</div>` : ""}
+            ${custAddr ? `<div><b>Address:</b> ${custAddr}</div>` : ""}
+          </div>
+          <div style="text-align:right;">
+            <div><b>Service Date:</b> ${appt?.apptDate || "—"}</div>
+            <div><b>Payment Date:</b> ${this.payDate}</div>
+            <div><b>Visit Type:</b> ${appt?.visitTypeName || "Visit"}</div>
+          </div>
+        </div>
+        <table style="width:100%;font-size:12px;border-collapse:collapse;margin:10px 0;">
+          <thead>
+            <tr style="background:#f5f2ed;">
+              <th style="text-align:left;padding:5px 6px;">Code</th>
+              <th style="text-align:left;padding:5px 6px;">Description</th>
+              <th style="text-align:right;padding:5px 6px;">Qty</th>
+              <th style="text-align:right;padding:5px 6px;">Amount</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+        <table style="width:100%;font-size:13px;margin:12px 0;border-collapse:collapse;">
+          <tr><td style="padding:3px 0;"><b>Total Charges:</b></td><td style="text-align:right;">${fmt(this.chargeAmount)}</td></tr>
+          ${disc > 0 ? `<tr><td style="padding:3px 0;"><b>Discount${this.discountCode ? ` (${this.discountCode})` : ""}:</b></td><td style="text-align:right;color:#1a4a3a;">−${fmt(disc)}</td></tr>` : ""}
+          <tr><td style="padding:3px 0;"><b>Net Due:</b></td><td style="text-align:right;">${fmt(this.netAfterDiscount())}</td></tr>
+          <tr><td style="padding:3px 0;"><b>Payment Method:</b></td><td style="text-align:right;">${this.quickPayMethodLabel(this.method)}</td></tr>
+          ${refVal ? `<tr><td style="padding:3px 0;"><b>Reference / Txn ID:</b></td><td style="text-align:right;">${refVal}</td></tr>` : ""}
+        </table>
+        <hr style="border:1px solid #e8dfd6;"/>
+        <div style="display:flex;justify-content:space-between;font-size:17px;font-weight:700;color:#1a4a3a;padding:8px 0;">
+          <span>Amount Paid</span><span>${fmt(paid)}</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;color:${this.finalOutstandingAmount() > 0 ? "#b91c1c" : "#1a4a3a"};">
+          <span>Final Outstanding</span><span>${fmt(this.finalOutstandingAmount())}</span>
+        </div>
+        <p style="text-align:center;font-size:11px;color:#7a7a7a;margin-top:16px;">Thank you for your visit.</p>
+        <script>window.onload=()=>window.print();</script>
+      </body></html>`);
+    w.document.close();
   }
 
   onDiscountCodeChange(codeId: number | null) {

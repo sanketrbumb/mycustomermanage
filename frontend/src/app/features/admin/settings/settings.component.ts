@@ -9,7 +9,7 @@ import { AuthService } from "../../../core/services/auth.service";
 import { NavLabelService } from "../../../core/services/nav-label.service";
 import { AdminService } from "../../../core/services/admin.service";
 import { BillingService } from "../../../core/services/billing.service";
-import { ExternalProvider, ReminderTemplate, SupportedLanguage } from "../../../shared/models/admin.model";
+import { ExternalProvider, ReminderTemplate, SupportedLanguage, VisitStatus } from "../../../shared/models/admin.model";
 
 /** All customisable nav routes with built-in defaults */
 const NAV_DEFAULTS = [
@@ -384,6 +384,7 @@ const NAV_DEFAULTS = [
                 <th>Template Name</th>
                 <th>Channel</th>
                 <th>Language</th>
+                <th>Appointment Status</th>
                 <th>Schedule Timing</th>
                 <th>Subject / Content Preview</th>
                 <th>Status</th>
@@ -402,6 +403,11 @@ const NAV_DEFAULTS = [
                   <td>
                     <span class="badge" style="background:#e0e7ff;color:#3730a3;">
                       {{ getLanguageName(t.languageCode) }} ({{ t.languageCode }})
+                    </span>
+                  </td>
+                  <td>
+                    <span class="badge" style="background:#f1f5f9;color:#334155;">
+                      {{ getVisitStatusName(t.visitStatusId) }}
                     </span>
                   </td>
                   <td>
@@ -426,7 +432,7 @@ const NAV_DEFAULTS = [
               }
               @if (!templates().length) {
                 <tr>
-                  <td colspan="7" style="text-align:center;padding:32px;color:var(--ink-light);">
+                  <td colspan="8" style="text-align:center;padding:32px;color:var(--ink-light);">
                     No reminder templates created yet. Click "+ Create Template" to add one.
                   </td>
                 </tr>
@@ -464,6 +470,15 @@ const NAV_DEFAULTS = [
                 <select class="form-control" [(ngModel)]="templateForm.languageCode">
                   @for (l of languages(); track l.code) {
                     <option [value]="l.code">{{ l.name }} ({{ l.code }})</option>
+                  }
+                </select>
+              </div>
+              <div class="form-group" style="grid-column:1/-1;">
+                <label class="form-label">Appointment Status</label>
+                <select class="form-control" [(ngModel)]="templateForm.visitStatusId">
+                  <option [ngValue]="null">Any Non-Terminal Status (Default)</option>
+                  @for (s of visitStatuses(); track s.id) {
+                    <option [ngValue]="s.id">{{ s.name }}</option>
                   }
                 </select>
               </div>
@@ -631,12 +646,13 @@ export class SettingsComponent implements OnInit {
   // Reminder Templates
   templates = signal<ReminderTemplate[]>([]);
   languages = signal<SupportedLanguage[]>([]);
+  visitStatuses = signal<VisitStatus[]>([]);
   showTemplateModal = signal(false);
   editingTemplate = signal(false);
   triggeringReminders = signal(false);
   savingTemplate = signal(false);
   selectedTemplate: ReminderTemplate | null = null;
-  templateForm: ReminderTemplate = { name: '', channel: 'EMAIL', languageCode: 'en', subject: '', body: '', timingValue: 24, timingUnit: 'HOURS', active: true };
+  templateForm: ReminderTemplate = { name: '', channel: 'EMAIL', languageCode: 'en', subject: '', body: '', timingValue: 24, timingUnit: 'HOURS', visitStatusId: null, active: true };
 
   navGroups = computed(() => [...new Set(NAV_DEFAULTS.map(d => d.group))]);
   navByGroup(group: string) { return NAV_DEFAULTS.filter(d => d.group === group); }
@@ -1007,10 +1023,17 @@ export class SettingsComponent implements OnInit {
 
   loadEmailTemplates() {
     this.adminSvc.getSupportedLanguages().subscribe(langs => this.languages.set(langs));
+    this.adminSvc.getVisitStatuses().subscribe(statuses => this.visitStatuses.set(statuses));
     this.adminSvc.getReminderTemplates().subscribe({
       next: templates => this.templates.set(templates),
       error: err => this.snack.open(err.error?.message ?? "Failed to load email templates.", "×", { duration: 3000 })
     });
+  }
+
+  getVisitStatusName(id?: number | null): string {
+    if (id == null) return "Any Non-Terminal";
+    const found = this.visitStatuses().find(s => s.id === id);
+    return found ? found.name : `#${id}`;
   }
 
   getLanguageName(code: string): string {
@@ -1036,10 +1059,11 @@ export class SettingsComponent implements OnInit {
       this.templateForm = {
         ...t,
         timingValue: t.timingValue ?? 24,
-        timingUnit: t.timingUnit ?? 'HOURS'
+        timingUnit: t.timingUnit ?? 'HOURS',
+        visitStatusId: t.visitStatusId ?? null
       };
     } else {
-      this.templateForm = { name: '', channel: 'EMAIL', languageCode: 'en', subject: '', body: '', timingValue: 24, timingUnit: 'HOURS', active: true };
+      this.templateForm = { name: '', channel: 'EMAIL', languageCode: 'en', subject: '', body: '', timingValue: 24, timingUnit: 'HOURS', visitStatusId: null, active: true };
     }
     this.showTemplateModal.set(true);
   }

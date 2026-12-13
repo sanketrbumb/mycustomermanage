@@ -40,6 +40,9 @@ public class ReminderTemplate extends BaseEntity {
     @Column(nullable = false)
     private boolean active = true;
 
+    @Column(name = "visit_status_id")
+    private Long visitStatusId;
+
     public ReminderTemplate() {}
 
     public Long getId() { return id; }
@@ -71,4 +74,7 @@ public class ReminderTemplate extends BaseEntity {
 
     public boolean isActive() { return active; }
     public void setActive(boolean active) { this.active = active; }
+
+    public Long getVisitStatusId() { return visitStatusId; }
+    public void setVisitStatusId(Long visitStatusId) { this.visitStatusId = visitStatusId; }
 }
