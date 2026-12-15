@@ -82,7 +82,9 @@ const PERMISSION_LABELS: Record<string, string> = {
           </div>
         }
 
-        @if (!roles().length && !loading()) {
+        @if (loadError()) {
+          <div class="err-alert" style="margin:12px;">{{ loadError() }}</div>
+        } @else if (!roles().length && !loading()) {
           <div class="empty-hint">No roles yet.</div>
         }
       </div>
@@ -314,6 +316,7 @@ export class RolesComponent implements OnInit {
   draftPerms  = signal<Set<string>>(new Set());
   loading     = signal(false);
   saving      = signal(false);
+  loadError   = signal("");
 
   showModal   = signal(false);
   editingRole = signal<Role | null>(null);
@@ -387,9 +390,20 @@ export class RolesComponent implements OnInit {
 
   load() {
     this.loading.set(true);
+    this.loadError.set("");
     this.http.get<Role[]>(`${environment.apiUrl}/roles`)
-      .pipe(catchError(() => of([])))
-      .subscribe(r => { this.roles.set(r); this.loading.set(false); });
+      .subscribe({
+        next: r => { this.roles.set(r); this.loading.set(false); },
+        error: e => {
+          this.roles.set([]);
+          this.loading.set(false);
+          this.loadError.set(
+            e.error?.message ||
+            e.error?.error ||
+            (e.status ? `Could not load roles (HTTP ${e.status}).` : "Unable to reach server.")
+          );
+        }
+      });
   }
 
   loadPermissionGroups() {
@@ -452,15 +466,18 @@ export class RolesComponent implements OnInit {
   }
 
   saveRole() {
-    if (!this.formName.trim()) { this.modalError.set("Name is required."); return; }
+    const trimmedName = this.formName.trim();
+    const trimmedDesc = this.formDesc.trim();
+    if (!trimmedName) { this.modalError.set("Name is required."); return; }
+    if (trimmedName.length < 2) { this.modalError.set("Role name must be at least 2 characters."); return; }
     this.saving.set(true);
     this.modalError.set("");
     const editing = this.editingRole();
     const req = editing
       ? this.http.put<Role>(`${environment.apiUrl}/roles/${editing.id}`,
-          { name: this.formName, description: this.formDesc })
+          { name: trimmedName, description: trimmedDesc })
       : this.http.post<Role>(`${environment.apiUrl}/roles`,
-          { name: this.formName, description: this.formDesc, permissions: [] });
+          { name: trimmedName, description: trimmedDesc, permissions: [] });
 
     req.subscribe({
       next: role => {
@@ -472,7 +489,11 @@ export class RolesComponent implements OnInit {
       },
       error: e => {
         this.saving.set(false);
-        this.modalError.set(e.error?.message ?? "Could not save role.");
+        this.modalError.set(
+          e.error?.message ||
+          e.error?.error ||
+          (e.status ? `Could not save role (HTTP ${e.status}).` : "Unable to reach server.")
+        );
       }
     });
   }

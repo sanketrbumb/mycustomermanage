@@ -3,6 +3,7 @@ package com.yourowncrm.controller;
 import com.yourowncrm.config.RoleSeeder;
 import com.yourowncrm.exception.BusinessException;
 import com.yourowncrm.security.RateLimiter;
+import com.yourowncrm.security.TenantSubdomainResolver;
 import com.yourowncrm.model.Tenant;
 import com.yourowncrm.model.User;
 import com.yourowncrm.model.enums.UserRole;
@@ -16,9 +17,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @RestController
@@ -28,23 +31,34 @@ public class PublicController {
     private static final Logger log   = LoggerFactory.getLogger(PublicController.class);
     private static final Logger AUDIT = LoggerFactory.getLogger("AUDIT");
 
-    private final TenantRepository tenantRepo;
-    private final UserRepository   userRepo;
-    private final PasswordEncoder  encoder;
-    private final RateLimiter      rateLimiter;
-    private final RoleSeeder       roleSeeder;
+    private final TenantRepository      tenantRepo;
+    private final UserRepository        userRepo;
+    private final PasswordEncoder       encoder;
+    private final RateLimiter           rateLimiter;
+    private final RoleSeeder            roleSeeder;
+    private final TenantSubdomainResolver subdomainResolver;
+
+    public PublicController(TenantRepository tenantRepo,
+                            UserRepository userRepo,
+                            PasswordEncoder encoder,
+                            RateLimiter rateLimiter,
+                            RoleSeeder roleSeeder) {
+        this(tenantRepo, userRepo, encoder, rateLimiter, roleSeeder, new TenantSubdomainResolver(""));
+    }
 
     @Autowired
     public PublicController(TenantRepository tenantRepo,
                             UserRepository userRepo,
                             PasswordEncoder encoder,
                             RateLimiter rateLimiter,
-                            RoleSeeder roleSeeder) {
-        this.tenantRepo   = tenantRepo;
-        this.userRepo     = userRepo;
-        this.encoder      = encoder;
-        this.rateLimiter  = rateLimiter;
-        this.roleSeeder   = roleSeeder;
+                            RoleSeeder roleSeeder,
+                            TenantSubdomainResolver subdomainResolver) {
+        this.tenantRepo        = tenantRepo;
+        this.userRepo          = userRepo;
+        this.encoder           = encoder;
+        this.rateLimiter       = rateLimiter;
+        this.roleSeeder        = roleSeeder;
+        this.subdomainResolver = subdomainResolver;
     }
 
     /** Real-time slug availability check — called as the user types in the signup form */
@@ -54,8 +68,39 @@ public class PublicController {
         // 30 slug checks per minute per IP
         rateLimiter.check("slug-check", getClientIp(request), 30, 60);
         String normalised = normaliseSlug(slug);
-        boolean available = !tenantRepo.existsBySlug(normalised);
+        boolean available = normalised.length() >= 3
+                && !subdomainResolver.isReservedSlug(normalised)
+                && !tenantRepo.existsBySlug(normalised);
         return Map.of("slug", normalised, "available", available);
+    }
+
+    /** Resolves tenant workspace context from the current request subdomain (or optional host query). */
+    @GetMapping("/tenant-context")
+    public Map<String, Object> getTenantContext(@RequestParam(required = false) String host,
+                                              HttpServletRequest request) {
+        Optional<String> slugOpt = subdomainResolver.extractSubdomainSlug(request);
+        if (slugOpt.isEmpty() && host != null && !host.isBlank()) {
+            slugOpt = subdomainResolver.extractSubdomainFromHostname(host);
+        }
+        String baseDomain = subdomainResolver.getBaseDomain();
+        if (slugOpt.isEmpty()) {
+            return Map.of(
+                "subdomainDetected", false,
+                "slug", "",
+                "found", false,
+                "practiceName", "Your Own CRM",
+                "baseDomain", baseDomain
+            );
+        }
+        String slug = slugOpt.get();
+        Optional<Tenant> tenant = tenantRepo.findBySlug(slug);
+        return Map.of(
+            "subdomainDetected", true,
+            "slug", slug,
+            "found", tenant.isPresent(),
+            "practiceName", tenant.map(Tenant::getName).orElse("Your Own CRM"),
+            "baseDomain", baseDomain
+        );
     }
 
     /** Fetch dynamic practice name by slug for login page */
@@ -75,6 +120,7 @@ public class PublicController {
      */
     @PostMapping("/signup")
     @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
     public Map<String, Object> signup(@Valid @RequestBody SignupRequest req,
                                       HttpServletRequest request) {
         // 5 signup attempts per hour per IP — prevents automated tenant spam
@@ -84,6 +130,10 @@ public class PublicController {
         if (slug.length() < 3) {
             throw new BusinessException(
                 "Organisation URL must be at least 3 characters (letters, numbers, hyphens only).");
+        }
+        if (subdomainResolver.isReservedSlug(slug)) {
+            throw new BusinessException(
+                "That subdomain name is reserved. Please choose a different one.");
         }
         if (tenantRepo.existsBySlug(slug)) {
             throw new BusinessException(
@@ -99,6 +149,9 @@ public class PublicController {
         tenant.setId(UUID.randomUUID());
         tenant.setName(req.getOrgName().trim());
         tenant.setSlug(slug);
+        tenant.setTimezone("America/New_York");
+        tenant.setCurrencyCode("USD");
+        tenant.setActive(true);
         tenant = tenantRepo.save(tenant);
         roleSeeder.seedDefaultRolesFor(tenant.getId());
 
@@ -122,11 +175,13 @@ public class PublicController {
         log.info("New tenant registered: {} (slug: {}, admin: {})",
                 tenant.getName(), slug, req.getUsername());
 
+        String workspaceUrl = subdomainResolver.resolveTenantBaseUrl(slug, request, "");
         return Map.of(
-            "orgName",  tenant.getName(),
-            "slug",     slug,
-            "username", admin.getUsername(),
-            "message",  "Account created successfully. You can now log in."
+            "orgName",      tenant.getName(),
+            "slug",         slug,
+            "workspaceUrl", workspaceUrl,
+            "username",     admin.getUsername(),
+            "message",      "Account created successfully. You can now log in."
         );
     }
 

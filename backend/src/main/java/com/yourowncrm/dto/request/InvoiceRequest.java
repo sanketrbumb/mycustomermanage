@@ -48,6 +48,7 @@ public class InvoiceRequest {
         private BigDecimal quantity = BigDecimal.ONE;
         @NotNull @DecimalMin(value = "0.00") @Digits(integer = 8, fraction = 2)
         private BigDecimal unitPrice;
+        private boolean tip = false;
         public LineItemRequest() {}
         public String getDescription() { return description; }
         public void setDescription(String v) { this.description=v; }
@@ -59,5 +60,7 @@ public class InvoiceRequest {
         public void setQuantity(BigDecimal v) { this.quantity=v; }
         public BigDecimal getUnitPrice() { return unitPrice; }
         public void setUnitPrice(BigDecimal v) { this.unitPrice=v; }
+        public boolean isTip() { return tip; }
+        public void setTip(boolean v) { this.tip=v; }
     }
 }

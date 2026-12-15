@@ -11,6 +11,9 @@ public class ReportSummary {
     private int cancelledAppointments;
     private BigDecimal grossBilled;
     private BigDecimal totalCollected;
+    private BigDecimal totalTips;
+    private BigDecimal tipsBilled;
+    private BigDecimal serviceCollected;
     private BigDecimal outstanding;
     private double completionRate;
     private Map<String, BigDecimal> revenueByVisitType;
@@ -32,6 +35,12 @@ public class ReportSummary {
     public void setGrossBilled(BigDecimal v) { this.grossBilled=v; }
     public BigDecimal getTotalCollected() { return totalCollected; }
     public void setTotalCollected(BigDecimal v) { this.totalCollected=v; }
+    public BigDecimal getTotalTips() { return totalTips; }
+    public void setTotalTips(BigDecimal v) { this.totalTips=v; }
+    public BigDecimal getTipsBilled() { return tipsBilled; }
+    public void setTipsBilled(BigDecimal v) { this.tipsBilled=v; }
+    public BigDecimal getServiceCollected() { return serviceCollected; }
+    public void setServiceCollected(BigDecimal v) { this.serviceCollected=v; }
     public BigDecimal getOutstanding() { return outstanding; }
     public void setOutstanding(BigDecimal v) { this.outstanding=v; }
     public double getCompletionRate() { return completionRate; }

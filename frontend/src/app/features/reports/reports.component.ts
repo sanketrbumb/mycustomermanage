@@ -91,6 +91,19 @@ import { localDateStr } from "../../shared/utils/date.utils";
             <div class="kpi-body">
               <div class="kpi-value">{{ report()!.totalCollected | currency }}</div>
               <div class="kpi-label">Collected</div>
+              @if ((report()!.totalTips ?? 0) > 0) {
+                <div class="kpi-sub">Service: {{ (report()!.serviceCollected ?? report()!.totalCollected) | currency }}</div>
+              }
+            </div>
+          </div>
+          <div class="kpi-card green">
+            <div class="kpi-icon"><mat-icon>volunteer_activism</mat-icon></div>
+            <div class="kpi-body">
+              <div class="kpi-value">{{ (report()!.totalTips ?? 0) | currency }}</div>
+              <div class="kpi-label">Tips Collected</div>
+              @if ((report()!.tipsBilled ?? 0) !== (report()!.totalTips ?? 0)) {
+                <div class="kpi-sub">On invoices: {{ (report()!.tipsBilled ?? 0) | currency }}</div>
+              }
             </div>
           </div>
           <div class="kpi-card orange">

@@ -16,6 +16,7 @@ public class Payment {
     @ManyToOne(fetch=FetchType.LAZY) @JoinColumn(name="customer_id", nullable=false) private Customer customer;
     @Enumerated(EnumType.STRING) @Column(nullable=false, columnDefinition="VARCHAR(30)") private PaymentMethod method = PaymentMethod.CARD;
     @Column(precision=10, scale=2, nullable=false) private BigDecimal amount;
+    @Column(name="tip_amount", precision=10, scale=2, nullable=false) private BigDecimal tipAmount = BigDecimal.ZERO;
     @Column(name="payment_date", nullable=false) private LocalDate paymentDate = LocalDate.now();
     @Column(name="discount_code_id") private Long discountCodeId;
     @Column(name="discount_code", length=30) private String discountCode;
@@ -45,6 +46,8 @@ public class Payment {
     public void setMethod(PaymentMethod v) { this.method=v; }
     public BigDecimal getAmount() { return amount; }
     public void setAmount(BigDecimal v) { this.amount=v; }
+    public BigDecimal getTipAmount() { return tipAmount; }
+    public void setTipAmount(BigDecimal v) { this.tipAmount = v != null ? v : BigDecimal.ZERO; }
     public LocalDate getPaymentDate() { return paymentDate; }
     public void setPaymentDate(LocalDate v) { this.paymentDate=v; }
     public Long getDiscountCodeId() { return discountCodeId; }

@@ -141,8 +141,8 @@ import { User, Location } from "../../../shared/models/admin.model";
                 <div class="form-group">
                   <label class="form-label">Role *</label>
                   <select class="form-control" formControlName="role">
-                    @for (r of roles(); track r.id) {
-                      <option [value]="r.name">{{ r.name }}</option>
+                    @for (roleName of roleOptions(); track roleName) {
+                      <option [value]="roleName">{{ roleLabel(roleName) }}</option>
                     }
                   </select>
                 </div>
@@ -236,7 +236,22 @@ export class StaffListComponent implements OnInit {
   ngOnInit() {
     this.load();
     this.adminSvc.getLocations().subscribe(l => this.locations.set(l));
-    this.adminSvc.getRoles().subscribe(r => this.roles.set(r));
+    this.adminSvc.getRoles().subscribe({
+      next: r => this.roles.set(r),
+      error: () => this.roles.set([])
+    });
+  }
+
+  roleOptions(): string[] {
+    const names = this.roles().map(r => r.name).filter(Boolean);
+    if (names.length === 0) {
+      names.push("SUPER_ADMIN", "MANAGER", "STAFF");
+    }
+    const current = this.form.get("role")?.value;
+    if (current && !names.includes(current)) {
+      names.unshift(current);
+    }
+    return names;
   }
 
   load() { this.adminSvc.getUsers().subscribe(u => this.users.set([...u])); }
@@ -247,7 +262,7 @@ export class StaffListComponent implements OnInit {
       const matchQ = !q ||
         (u.firstName + " " + u.lastName).toLowerCase().includes(q) ||
         u.username.toLowerCase().includes(q);
-      const matchR = !this.roleFilter || u.role === this.roleFilter;
+      const matchR = !this.roleFilter || u.role === this.roleFilter || u.roleName === this.roleFilter;
       const matchS = !this.statusFilter ||
         (this.statusFilter === "active"   &&  u.active) ||
         (this.statusFilter === "inactive" && !u.active);
@@ -309,7 +324,21 @@ export class StaffListComponent implements OnInit {
   closeModal() { this.showModal.set(false); this.form.reset(); }
 
   save() {
-    if (this.form.invalid) { this.form.markAllAsTouched(); return; }
+    if (this.form.invalid) {
+      this.form.markAllAsTouched();
+      const missing: string[] = [];
+      if (this.form.get("firstName")?.invalid) missing.push("First Name");
+      if (this.form.get("lastName")?.invalid) missing.push("Last Name");
+      if (this.form.get("username")?.invalid) missing.push("Username");
+      if (this.form.get("password")?.invalid) missing.push("Password");
+      if (this.form.get("role")?.invalid) missing.push("Role");
+      this.error.set(
+        missing.length
+          ? `Please fill in all required fields: ${missing.join(", ")}.`
+          : "Please check the highlighted fields."
+      );
+      return;
+    }
     this.saving.set(true);
     this.error.set("");
     const val = { ...this.form.getRawValue() } as any;
@@ -330,7 +359,11 @@ export class StaffListComponent implements OnInit {
       },
       error: e => {
         this.saving.set(false);
-        this.error.set(e.error?.message ?? "An error occurred. Check all required fields.");
+        this.error.set(
+          e.error?.message ||
+          e.error?.error ||
+          (e.status ? `Failed to save staff member (HTTP ${e.status}).` : "Unable to reach server.")
+        );
       }
     });
   }

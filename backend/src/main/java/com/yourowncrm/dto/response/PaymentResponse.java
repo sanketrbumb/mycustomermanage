@@ -9,6 +9,7 @@ public class PaymentResponse {
     public Long customerId;
     public String customerFullName;
     public BigDecimal amount;
+    public BigDecimal tipAmount;
     public BigDecimal chargeAmount;
     public BigDecimal discountAmount;
     public String discountCode;

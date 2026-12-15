@@ -4,6 +4,7 @@ import { FormsModule } from "@angular/forms";
 import { HttpClient, HttpClientModule } from "@angular/common/http";
 import { Router, RouterLink } from "@angular/router";
 import { environment } from "../../../environments/environment";
+import { buildTenantWorkspaceUrl } from "../../shared/utils/tenant-host.utils";
 import { debounceTime, Subject } from "rxjs";
 import { switchMap } from "rxjs/operators";
 
@@ -66,8 +67,8 @@ import { switchMap } from "rxjs/operators";
                 </div>
                 <div class="form-group">
                   <label class="form-label">
-                    Your URL
-                    <span class="url-hint">yourowncrm.com/<strong>{{ slug || "your-spa" }}</strong></span>
+                    Your Workspace Subdomain
+                    <span class="url-hint">https://<strong>{{ slug || "your-spa" }}</strong>.{{ previewBaseDomain() }}</span>
                   </label>
                   <div class="slug-wrap">
                     <input class="form-control" [(ngModel)]="slug"
@@ -204,6 +205,7 @@ import { switchMap } from "rxjs/operators";
               Log in to start setting up your practice.
             </p>
             <div class="success-creds">
+              <div class="cred-row"><span>Workspace URL</span><strong>{{ workspaceUrl() }}</strong></div>
               <div class="cred-row"><span>Username</span><strong>{{ username }}</strong></div>
               <div class="cred-row"><span>Password</span><strong>{{ password }}</strong></div>
             </div>
@@ -360,10 +362,20 @@ export class SignupComponent {
   saving  = signal(false);
   error   = signal("");
   success = signal(false);
+  baseDomain = signal(environment.baseDomain || "");
+  workspaceUrl = signal("");
 
   private slugSubject = new Subject<string>();
 
   constructor(private http: HttpClient, private router: Router) {
+    this.http.get<{ baseDomain?: string }>(
+      `${environment.apiUrl}/public/tenant-context?host=${encodeURIComponent(window.location.hostname)}`
+    ).subscribe({
+      next: res => {
+        if (res.baseDomain) this.baseDomain.set(res.baseDomain);
+      }
+    });
+
     // Debounced slug availability check
     this.slugSubject.pipe(
       debounceTime(400),
@@ -423,10 +435,14 @@ export class SignupComponent {
     return cls === "strong" ? "Strong" : cls === "fair" ? "Fair" : "Weak";
   }
 
+  previewBaseDomain(): string {
+    return this.baseDomain() || (window.location.hostname === "localhost" ? "localhost" : window.location.host);
+  }
+
   submit() {
     this.saving.set(true);
     this.error.set("");
-    this.http.post(`${environment.apiUrl}/public/signup`, {
+    this.http.post<{ workspaceUrl?: string; slug?: string }>(`${environment.apiUrl}/public/signup`, {
       orgName:   this.orgName.trim(),
       orgSlug:   this.slug.trim(),
       firstName: this.firstName.trim(),
@@ -436,8 +452,10 @@ export class SignupComponent {
       username:  this.username.trim(),
       password:  this.password,
     }).subscribe({
-      next: () => {
+      next: res => {
         this.saving.set(false);
+        const url = res.workspaceUrl || buildTenantWorkspaceUrl(this.slug, this.baseDomain(), "/login");
+        this.workspaceUrl.set(url.startsWith("http") ? url : `${window.location.origin}${url}`);
         this.success.set(true);
       },
       error: e => {
@@ -448,6 +466,11 @@ export class SignupComponent {
   }
 
   goToLogin() {
+    const target = buildTenantWorkspaceUrl(this.slug, this.baseDomain(), "/login");
+    if (target.startsWith("http")) {
+      window.location.assign(target);
+      return;
+    }
     this.router.navigate(["/login"]);
   }
 }

@@ -29,15 +29,12 @@ import { VisitStatus } from "../../../shared/models/admin.model";
               <tr>
                 <td style="font-weight:600;">{{ s.sortOrder }}</td>
                 <td>
-                  <span class="badge"
-                        [style.background]="s.colorHex + '22'"
-                        [style.color]="s.colorHex"
-                        style="font-size:12px;font-weight:700;">
+                  <span style="font-size:13px;font-weight:600;color:var(--ink);">
                     {{ s.name }}
                   </span>
                 </td>
                 <td>
-                  <span class="color-swatch" [style.background]="s.colorHex"></span>
+                  <span class="color-swatch" [style.background]="s.colorHex" style="border:1px solid #cbd5e1;"></span>
                   {{ s.colorHex }}
                 </td>
                 <td>

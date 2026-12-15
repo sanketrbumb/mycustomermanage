@@ -243,6 +243,7 @@ public class AppointmentController {
                 Map<String, Object> r = new java.util.HashMap<>();
                 r.put("id", p.getId());
                 r.put("amount", p.getAmount());
+                r.put("tipAmount", p.getTipAmount() != null ? p.getTipAmount() : java.math.BigDecimal.ZERO);
                 r.put("method", p.getMethod() != null ? p.getMethod().name() : null);
                 r.put("reference", p.getReference());
                 r.put("paymentDate", p.getPaymentDate());

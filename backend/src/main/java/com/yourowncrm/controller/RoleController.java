@@ -1,5 +1,6 @@
 package com.yourowncrm.controller;
 
+import com.yourowncrm.config.RoleSeeder;
 import com.yourowncrm.exception.BusinessException;
 import com.yourowncrm.model.Role;
 import com.yourowncrm.model.enums.UserRole;
@@ -13,6 +14,7 @@ import jakarta.validation.constraints.Size;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
@@ -31,20 +33,22 @@ import java.util.stream.Collectors;
  */
 @RestController
 @RequestMapping("/api/roles")
-@PreAuthorize("hasAuthority('SUBSCRIPTION_MANAGE')")
 public class RoleController {
 
     private final RoleRepository   roleRepo;
     private final JwtTokenProvider jwt;
+    private final RoleSeeder       roleSeeder;
 
     @Autowired
-    public RoleController(RoleRepository roleRepo, JwtTokenProvider jwt) {
-        this.roleRepo = roleRepo;
-        this.jwt      = jwt;
+    public RoleController(RoleRepository roleRepo, JwtTokenProvider jwt, RoleSeeder roleSeeder) {
+        this.roleRepo   = roleRepo;
+        this.jwt        = jwt;
+        this.roleSeeder = roleSeeder;
     }
 
     /** All available permission names, grouped by category */
     @GetMapping("/permissions")
+    @PreAuthorize("hasAuthority('SUBSCRIPTION_MANAGE')")
     public Map<String, List<String>> availablePermissions() {
         Map<String, List<String>> grouped = new LinkedHashMap<>();
         grouped.put("Schedule",     List.of("SCHEDULE_VIEW"));
@@ -68,16 +72,23 @@ public class RoleController {
         return grouped;
     }
 
-    /** List all roles for the current tenant */
+    /** List all roles for the current tenant (accessible to role admins and staff managers) */
     @GetMapping
+    @PreAuthorize("hasAnyAuthority('SUBSCRIPTION_MANAGE','USER_VIEW','USER_CREATE','USER_EDIT')")
+    @Transactional
     public List<RoleResponse> list(@RequestHeader("Authorization") String token) {
         UUID tenantId = tenantId(token);
-        return roleRepo.findByTenantIdOrderBySystemRoleDescNameAsc(tenantId)
-            .stream().map(this::toResponse).toList();
+        List<Role> roles = roleRepo.findByTenantIdOrderBySystemRoleDescNameAsc(tenantId);
+        if (roles.isEmpty() && roleSeeder != null) {
+            roleSeeder.seedDefaultRolesFor(tenantId);
+            roles = roleRepo.findByTenantIdOrderBySystemRoleDescNameAsc(tenantId);
+        }
+        return roles.stream().map(this::toResponse).toList();
     }
 
     /** Get a single role */
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('SUBSCRIPTION_MANAGE')")
     public RoleResponse get(@RequestHeader("Authorization") String token,
                             @PathVariable Long id) {
         return toResponse(findOwned(tenantId(token), id));
@@ -86,16 +97,18 @@ public class RoleController {
     /** Create a new custom role */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("hasAuthority('SUBSCRIPTION_MANAGE')")
     public RoleResponse create(@RequestHeader("Authorization") String token,
                                @Valid @RequestBody RoleRequest req) {
         UUID tenantId = tenantId(token);
-        if (roleRepo.existsByTenantIdAndName(tenantId, req.getName())) {
-            throw new BusinessException("A role named '" + req.getName() + "' already exists.");
+        String name = req.getName().trim();
+        if (roleRepo.existsByTenantIdAndName(tenantId, name)) {
+            throw new BusinessException("A role named '" + name + "' already exists.");
         }
         Role role = new Role();
         role.setTenantId(tenantId);
-        role.setName(req.getName().trim());
-        role.setDescription(req.getDescription());
+        role.setName(name);
+        role.setDescription(req.getDescription() != null ? req.getDescription().trim() : null);
         role.setSystemRole(false);
         role.setPermissions(validatedPermissions(req.getPermissions()));
         return toResponse(roleRepo.save(role));
@@ -103,6 +116,7 @@ public class RoleController {
 
     /** Update role name and description (not permissions) */
     @PutMapping("/{id}")
+    @PreAuthorize("hasAuthority('SUBSCRIPTION_MANAGE')")
     public RoleResponse update(@RequestHeader("Authorization") String token,
                                @PathVariable Long id,
                                @Valid @RequestBody RoleRequest req) {
@@ -117,12 +131,13 @@ public class RoleController {
             }
             role.setName(newName);
         }
-        role.setDescription(req.getDescription());
+        role.setDescription(req.getDescription() != null ? req.getDescription().trim() : null);
         return toResponse(roleRepo.save(role));
     }
 
     /** Replace the full permission set for a role */
     @PutMapping("/{id}/permissions")
+    @PreAuthorize("hasAuthority('SUBSCRIPTION_MANAGE')")
     public RoleResponse updatePermissions(@RequestHeader("Authorization") String token,
                                           @PathVariable Long id,
                                           @RequestBody Set<String> permissions) {
@@ -134,6 +149,7 @@ public class RoleController {
     /** Delete a custom role — blocked if any users are assigned */
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasAuthority('SUBSCRIPTION_MANAGE')")
     public void delete(@RequestHeader("Authorization") String token,
                        @PathVariable Long id) {
         UUID tenantId = tenantId(token);

@@ -14,6 +14,7 @@ public class PaymentRequest {
     private Map<Long, BigDecimal> allocation;
     @NotNull private PaymentMethod method;
     @NotNull @DecimalMin("0.00") @Digits(integer = 8, fraction = 2) private BigDecimal amount;
+    @DecimalMin("0.00") @Digits(integer = 8, fraction = 2) private BigDecimal tipAmount = BigDecimal.ZERO;
     private LocalDate paymentDate;
     private Long discountCodeId;
     private String discountCode;
@@ -35,6 +36,8 @@ public class PaymentRequest {
     public void setMethod(PaymentMethod v) { this.method=v; }
     public BigDecimal getAmount() { return amount; }
     public void setAmount(BigDecimal v) { this.amount=v; }
+    public BigDecimal getTipAmount() { return tipAmount; }
+    public void setTipAmount(BigDecimal v) { this.tipAmount=v; }
     public LocalDate getPaymentDate() { return paymentDate; }
     public void setPaymentDate(LocalDate v) { this.paymentDate=v; }
     public Long getDiscountCodeId() { return discountCodeId; }

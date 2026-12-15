@@ -8,11 +8,13 @@ import com.yourowncrm.model.Tenant;
 import com.yourowncrm.model.User;
 import com.yourowncrm.model.enums.UserRole;
 import com.yourowncrm.repository.LocationRepository;
+import com.yourowncrm.repository.RoleRepository;
 import com.yourowncrm.repository.TenantRepository;
 import com.yourowncrm.repository.UserRepository;
 import com.yourowncrm.repository.UserSessionRepository;
 import com.yourowncrm.model.UserSession;
 import com.yourowncrm.security.JwtTokenProvider;
+import com.yourowncrm.security.Permission;
 import com.yourowncrm.service.UserService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
@@ -39,6 +41,7 @@ public class UserServiceImpl implements UserService {
     private final UserRepository     userRepo;
     private final TenantRepository   tenantRepo;
     private final LocationRepository locationRepo;
+    private final RoleRepository     roleRepo;
     private final PasswordEncoder    encoder;
     private final JwtTokenProvider   jwtProvider;
     private final UserSessionRepository userSessionRepo;
@@ -46,11 +49,13 @@ public class UserServiceImpl implements UserService {
     @Autowired
     public UserServiceImpl(UserRepository userRepo, TenantRepository tenantRepo,
                            LocationRepository locationRepo,
+                           RoleRepository roleRepo,
                            PasswordEncoder encoder, JwtTokenProvider jwtProvider,
                            UserSessionRepository userSessionRepo) {
         this.userRepo     = userRepo;
         this.tenantRepo   = tenantRepo;
         this.locationRepo = locationRepo;
+        this.roleRepo     = roleRepo;
         this.encoder      = encoder;
         this.jwtProvider  = jwtProvider;
         this.userSessionRepo = userSessionRepo;
@@ -149,18 +154,20 @@ public class UserServiceImpl implements UserService {
         u.setTenantId(tenantId);
         u.setUsername(username);
         String emailVal = (String) req.get("email");
-        u.setEmail(emailVal != null && !emailVal.isBlank() ? emailVal : null);
+        u.setEmail(emailVal != null && !emailVal.isBlank() ? emailVal.trim() : null);
         u.setPasswordHash(encoder.encode(rawPassword));
-        u.setFirstName((String) req.get("firstName"));
-        u.setLastName((String) req.get("lastName"));
+        String firstName = requireNonBlankName((String) req.get("firstName"), "First name");
+        String lastName = requireNonBlankName((String) req.get("lastName"), "Last name");
+        u.setFirstName(firstName);
+        u.setLastName(lastName);
         String requestedRole = (String) req.getOrDefault("role", "STAFF");
         validateRoleChangePermission(null, requestedRole);
         assignRole(u, requestedRole);
         u.setPhone((String) req.get("phone"));
         u.setActive(req.containsKey("active") ? (Boolean) req.get("active") : true);
         if (req.containsKey("canBookAppts")) u.setCanBookAppts((Boolean) req.get("canBookAppts"));
-        if (req.containsKey("locationId") && req.get("locationId") != null) {
-            Long locId = ((Number) req.get("locationId")).longValue();
+        Long locId = parseLocationId(req.get("locationId"));
+        if (locId != null) {
             u.setLocation(locationRepo.findByIdAndTenantId(locId, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Location", locId)));
         }
@@ -177,17 +184,17 @@ public class UserServiceImpl implements UserService {
         } else if (u.getRole() == UserRole.SUPER_ADMIN) {
             validateRoleChangePermission(u, UserRole.SUPER_ADMIN.name());
         }
-        if (req.containsKey("firstName")) u.setFirstName((String) req.get("firstName"));
-        if (req.containsKey("lastName"))  u.setLastName((String) req.get("lastName"));
+        if (req.containsKey("firstName")) u.setFirstName(requireNonBlankName((String) req.get("firstName"), "First name"));
+        if (req.containsKey("lastName"))  u.setLastName(requireNonBlankName((String) req.get("lastName"), "Last name"));
         if (req.containsKey("email")) {
             String emailVal = (String) req.get("email");
-            u.setEmail(emailVal != null && !emailVal.isBlank() ? emailVal : null);
+            u.setEmail(emailVal != null && !emailVal.isBlank() ? emailVal.trim() : null);
         }
         if (req.containsKey("locationId")) {
-            if (req.get("locationId") == null) {
+            Long locId = parseLocationId(req.get("locationId"));
+            if (locId == null) {
                 u.setLocation(null);
             } else {
-                Long locId = ((Number) req.get("locationId")).longValue();
                 u.setLocation(locationRepo.findByIdAndTenantId(locId, tenantId)
                     .orElseThrow(() -> new ResourceNotFoundException("Location", locId)));
             }
@@ -195,7 +202,11 @@ public class UserServiceImpl implements UserService {
         if (req.containsKey("phone"))     u.setPhone((String) req.get("phone"));
         if (req.containsKey("role"))      assignRole(u, (String) req.get("role"));
         if (req.containsKey("locked"))       u.setLocked((Boolean) req.get("locked"));
-        if (req.containsKey("active"))       u.setActive((Boolean) req.get("active"));
+        if (req.containsKey("active")) {
+            boolean targetActive = Boolean.TRUE.equals(req.get("active"));
+            guardNotSelfOrLastAdminDeactivation(u, targetActive);
+            u.setActive(targetActive);
+        }
         if (req.containsKey("canBookAppts")) u.setCanBookAppts((Boolean) req.get("canBookAppts"));
         if (req.containsKey("password") && req.get("password") != null
                 && !req.get("password").toString().isEmpty()) {
@@ -218,6 +229,7 @@ public class UserServiceImpl implements UserService {
         if (u.getRole() == UserRole.SUPER_ADMIN) {
             validateRoleChangePermission(u, UserRole.SUPER_ADMIN.name());
         }
+        guardNotSelfOrLastAdminDeactivation(u, false);
         u.setActive(false);
         userRepo.save(u);
     }
@@ -250,15 +262,68 @@ public class UserServiceImpl implements UserService {
             u.setRoleName("STAFF");
             return;
         }
-        String normalized = roleStr.trim().toUpperCase().replace(" ", "_");
+        String trimmed = roleStr.trim();
+        String normalized = trimmed.toUpperCase().replace(" ", "_");
         try {
             UserRole ur = UserRole.valueOf(normalized);
             u.setRole(ur);
-            u.setRoleName(roleStr);
+            u.setRoleName(trimmed);
         } catch (IllegalArgumentException e) {
-            // It is a custom role (e.g., "Auditor", "Summer Intern")
-            u.setRole(UserRole.STAFF); // Fallback Spring Security role
-            u.setRoleName(roleStr);
+            // Custom or renamed role: infer Spring Security coarse role from its granted permissions
+            UserRole inferred = UserRole.STAFF;
+            if (roleRepo != null && u.getTenantId() != null) {
+                var customRoleOpt = roleRepo.findByTenantIdAndName(u.getTenantId(), trimmed);
+                if (customRoleOpt.isPresent()) {
+                    var perms = customRoleOpt.get().getPermissions();
+                    if (perms.contains(Permission.SUBSCRIPTION_MANAGE.name())) {
+                        inferred = UserRole.SUPER_ADMIN;
+                    } else if (perms.contains(Permission.USER_VIEW.name())
+                            || perms.contains(Permission.BILLING_VIEW.name())
+                            || perms.contains(Permission.APPOINTMENT_VIEW_ANY.name())) {
+                        inferred = UserRole.MANAGER;
+                    }
+                }
+            }
+            u.setRole(inferred);
+            u.setRoleName(trimmed);
+        }
+    }
+
+    private void guardNotSelfOrLastAdminDeactivation(User target, boolean activeAfter) {
+        if (activeAfter) return;
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof io.jsonwebtoken.Claims claims) {
+            String sub = claims.getSubject();
+            if (sub != null && sub.equals(String.valueOf(target.getId()))) {
+                throw new BusinessException("You cannot deactivate your own account.");
+            }
+        }
+        if (target.getRole() == UserRole.SUPER_ADMIN && target.isActive()) {
+            long activeAdmins = userRepo.findByTenantId(target.getTenantId()).stream()
+                    .filter(u -> u.isActive() && u.getRole() == UserRole.SUPER_ADMIN)
+                    .count();
+            if (activeAdmins <= 1) {
+                throw new BusinessException("Cannot deactivate the only active Super Admin account.");
+            }
+        }
+    }
+
+    private String requireNonBlankName(String value, String label) {
+        if (value == null || value.isBlank()) {
+            throw new BusinessException(label + " is required.");
+        }
+        return value.trim();
+    }
+
+    private Long parseLocationId(Object raw) {
+        if (raw == null) return null;
+        if (raw instanceof Number n) return n.longValue();
+        String s = raw.toString().trim();
+        if (s.isEmpty()) return null;
+        try {
+            return Long.valueOf(s);
+        } catch (NumberFormatException ex) {
+            throw new BusinessException("Invalid location ID: " + s);
         }
     }
 }

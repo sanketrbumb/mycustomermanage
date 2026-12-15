@@ -75,7 +75,7 @@ public class StripeConnectController {
             @RequestBody InvoicePaymentRequest req) {
         return stripe.createOnlinePaymentIntent(tenant(auth),
                 toDetails(req.invoiceId(), req.invoiceIds(), req.appointmentId(),
-                        req.amount(), req.discountCodeId(), req.discountCode(), req.discountType(),
+                        req.amount(), req.tipAmount(), req.discountCodeId(), req.discountCode(), req.discountType(),
                         req.discountValue()));
     }
 
@@ -84,7 +84,8 @@ public class StripeConnectController {
     public Map<String, Object> terminal(@RequestHeader("Authorization") String auth,
             @RequestBody TerminalPaymentRequest req) {
         return stripe.startTerminalPayment(tenant(auth), req.readerId(), toDetails(req.invoiceId(), req.invoiceIds(),
-                req.appointmentId(), req.amount(), req.discountCodeId(), req.discountCode(), req.discountType(),
+                req.appointmentId(), req.amount(), req.tipAmount(), req.discountCodeId(), req.discountCode(),
+                req.discountType(),
                 req.discountValue()));
     }
 
@@ -96,9 +97,9 @@ public class StripeConnectController {
     }
 
     private StripeConnectService.IntentDetails toDetails(
-            Long invoiceId, List<Long> invoiceIds, Long appointmentId, BigDecimal amount,
+            Long invoiceId, List<Long> invoiceIds, Long appointmentId, BigDecimal amount, BigDecimal tipAmount,
             Long discountCodeId, String discountCode, String discountType, BigDecimal discountValue) {
-        return new StripeConnectService.IntentDetails(invoiceId, invoiceIds, appointmentId, amount,
+        return new StripeConnectService.IntentDetails(invoiceId, invoiceIds, appointmentId, amount, tipAmount,
                 discountCodeId, discountCode, discountType, discountValue);
     }
 
@@ -117,11 +118,12 @@ public class StripeConnectController {
     }
 
     public record InvoicePaymentRequest(Long invoiceId, List<Long> invoiceIds, Long appointmentId, BigDecimal amount,
-            Long discountCodeId, String discountCode, String discountType, BigDecimal discountValue) {
+            BigDecimal tipAmount, Long discountCodeId, String discountCode, String discountType,
+            BigDecimal discountValue) {
     }
 
     public record TerminalPaymentRequest(Long invoiceId, List<Long> invoiceIds, Long appointmentId, String readerId,
-            BigDecimal amount,
+            BigDecimal amount, BigDecimal tipAmount,
             Long discountCodeId, String discountCode, String discountType, BigDecimal discountValue) {
     }
 

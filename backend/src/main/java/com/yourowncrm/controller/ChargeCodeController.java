@@ -40,7 +40,7 @@ public class ChargeCodeController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyAuthority('LIBRARY_VIEW','LIBRARY_MANAGE','VISIT_TYPE_MANAGE','BILLING_VIEW','INVOICE_CREATE','SCHEDULE_VIEW','APPOINTMENT_CREATE','APPOINTMENT_EDIT_ANY','APPOINTMENT_EDIT_OWN')")
+    @PreAuthorize("hasAnyAuthority('LIBRARY_VIEW','LIBRARY_MANAGE','VISIT_TYPE_MANAGE','BILLING_VIEW','INVOICE_CREATE','SCHEDULE_VIEW','APPOINTMENT_CREATE','APPOINTMENT_EDIT_ANY','APPOINTMENT_EDIT_OWN','SETTINGS_VIEW','SETTINGS_EDIT')")
     public List<ChargeCode> list(
             @RequestHeader("Authorization") String token,
             @RequestParam(defaultValue = "false") boolean activeOnly) {

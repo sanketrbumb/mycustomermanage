@@ -12,6 +12,7 @@ import { BillingService } from "../../core/services/billing.service";
 import { Resource, User, VisitType, VisitStatus, Customer, Location, ChargeCode, DiscountCode } from "../../shared/models/admin.model";
 import { Appointment } from "../../shared/models/appointment.model";
 import { localDateStr } from "../../shared/utils/date.utils";
+import { printHtmlDocument } from "../../shared/utils/print.util";
 import { environment } from "../../../environments/environment";
 import { ChargeCodePickerDialogComponent } from "../../shared/components/charge-code-picker-dialog.component";
 
@@ -1355,7 +1356,11 @@ export class AuditLogsDialogComponent implements OnInit {
             {{ data.appointment.apptDate | date:"mediumDate" }} · {{ data.appointment.visitTypeName || "Visit" }}
           </div>
         </div>
-        <button class="close-btn" (click)="closeDialog()">✕</button>
+        <div class="qp-hdr-right">
+          <label class="qp-hdr-date-lbl">Payment Date</label>
+          <input type="date" class="form-control form-control-sm" [(ngModel)]="payDate" style="width:138px;"/>
+          <button class="close-btn" (click)="closeDialog()">✕</button>
+        </div>
       </div>
       <div class="modal-body qp-body">
         <div class="qp-split">
@@ -1420,29 +1425,19 @@ export class AuditLogsDialogComponent implements OnInit {
 
           <!-- ══ RIGHT 60%: Compact Payment Summary & Collection ══ -->
           <div class="qp-right">
-            <!-- Top KPI Strip: Total Charges / Discount / Final Due -->
-            <div class="qp-totals-bar">
-              <div class="qp-stat">
-                <span class="qp-stat-lbl">Total Charges</span>
-                <span class="qp-stat-val">{{ chargeAmount | currency }}</span>
+            <!-- Stacked Line Items: Charges -> Discount -> Tips (if enabled) -> Paid -> Total Outstanding -->
+            <div class="qp-ledger">
+              <!-- Row 1: Total Charges -->
+              <div class="qp-ledger-row">
+                <div class="qp-lbl">Total Charges</div>
+                <div class="qp-ctrl"></div>
+                <div class="qp-amt"><span class="qp-amt-val">{{ chargeAmount | currency }}</span></div>
               </div>
-              <div class="qp-stat">
-                <span class="qp-stat-lbl">Discount</span>
-                <span class="qp-stat-val" style="color:var(--jade);">−{{ computedDiscountAmount() | currency }}</span>
-              </div>
-              <div class="qp-stat">
-                <span class="qp-stat-lbl">Final Outstanding</span>
-                <span class="qp-stat-val" [style.color]="finalOutstandingAmount() > 0 ? 'var(--danger)' : 'var(--jade)'">
-                  {{ finalOutstandingAmount() | currency }}
-                </span>
-              </div>
-            </div>
 
-            <!-- Discount Selector -->
-            <div class="qp-box">
-              <div style="display:grid;grid-template-columns:{{ discountType !== 'NONE' ? '1.3fr 1fr' : '1fr' }};gap:8px;align-items:end;">
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Discount Code</label>
+              <!-- Row 2: Discount Code, Discount %, Discount Amount -->
+              <div class="qp-ledger-row">
+                <div class="qp-lbl">Discount</div>
+                <div class="qp-ctrl qp-disc-ctrls">
                   <select class="form-control form-control-sm" [(ngModel)]="selectedDiscountCodeId" (ngModelChange)="onDiscountCodeChange($event)">
                     <option [ngValue]="null">— No Discount —</option>
                     @for (dc of discountCodes(); track dc.id) {
@@ -1452,22 +1447,64 @@ export class AuditLogsDialogComponent implements OnInit {
                       </option>
                     }
                   </select>
+                  @if (discountType !== 'NONE') {
+                    <div class="qp-disc-val-wrap">
+                      <input type="number" class="form-control form-control-sm" [(ngModel)]="discountValue"
+                             (ngModelChange)="onDiscountValueChange()" step="0.01" min="0"
+                             [max]="discountType === 'PCT' ? 100 : null"
+                             style="width:74px;text-align:right;font-variant-numeric:tabular-nums;"/>
+                      <span class="qp-unit-tag">{{ discountType === 'FLAT' ? '$' : '%' }}</span>
+                    </div>
+                  }
                 </div>
-                @if (discountType !== 'NONE') {
-                  <div class="form-group" style="margin:0;">
-                    <label class="form-label">
-                      {{ discountType === 'FLAT' ? 'Amount ($)' : 'Percent (%)' }}
-                    </label>
-                    <input type="number" class="form-control form-control-sm" [(ngModel)]="discountValue"
-                           (ngModelChange)="onDiscountValueChange()" step="0.01" min="0"
-                           [max]="discountType === 'PCT' ? 100 : null"
-                           style="text-align:right;font-variant-numeric:tabular-nums;"/>
+                <div class="qp-amt" [style.color]="computedDiscountAmount() > 0 ? 'var(--jade)' : 'var(--ink)'">
+                  <span class="qp-amt-val">{{ computedDiscountAmount() > 0 ? '−' : '' }}{{ computedDiscountAmount() | currency }}</span>
+                </div>
+              </div>
+
+              <!-- Row 3: Tips (if ADD_TIPS enabled) -->
+              @if (addTipsEnabled()) {
+                <div class="qp-ledger-row">
+                  <div class="qp-lbl">Tips ($)</div>
+                  <div class="qp-ctrl"><span class="qp-sub-hint">Excluded from service discount</span></div>
+                  <div class="qp-amt">
+                    <input type="text" inputmode="decimal" class="form-control form-control-sm qp-amt-input"
+                           [(ngModel)]="tipAmountText"
+                           (ngModelChange)="onTipChange()"
+                           (focus)="selectPaidAmount($event)" (click)="selectPaidAmount($event)" (blur)="normalizeTipInput()"
+                           placeholder="0.00"/>
                   </div>
-                }
+                </div>
+              }
+
+              <!-- Row 4: Paid -->
+              <div class="qp-ledger-row">
+                <div class="qp-lbl">Paid ($)</div>
+                <div class="qp-ctrl">
+                  @if (addTipsEnabled()) {
+                    <span class="qp-sub-hint">
+                      Service: <strong>{{ servicePaidAmount() | currency }}</strong>
+                      · Tips: <strong style="color:var(--jade);">{{ parsedTipAmount() | currency }}</strong>
+                    </span>
+                  }
+                </div>
+                <div class="qp-amt">
+                  <input type="number" class="form-control form-control-sm qp-amt-input" [(ngModel)]="amount" step="0.01" min="0"
+                         (focus)="selectPaidAmount($event)" (click)="selectPaidAmount($event)"/>
+                </div>
+              </div>
+
+              <!-- Row 5: Total Outstanding -->
+              <div class="qp-ledger-row qp-ledger-total">
+                <div class="qp-lbl">Total Outstanding</div>
+                <div class="qp-ctrl"></div>
+                <div class="qp-amt" [style.color]="finalOutstandingAmount() > 0 ? 'var(--danger)' : 'var(--jade)'">
+                  <span class="qp-amt-val">{{ finalOutstandingAmount() | currency }}</span>
+                </div>
               </div>
             </div>
 
-            <!-- Payment Type + Paid + Date + Ref -->
+            <!-- Payment Type + Reference / Last 4 -->
             <div class="qp-grid-2">
               <div class="form-group" style="margin:0;">
                 <label class="form-label">Payment Type</label>
@@ -1484,11 +1521,6 @@ export class AuditLogsDialogComponent implements OnInit {
                 </select>
               </div>
               <div class="form-group" style="margin:0;">
-                <label class="form-label">Paid ($)</label>
-                <input type="number" class="form-control form-control-sm" [(ngModel)]="amount" step="0.01" min="0"
-                       style="text-align:right;font-variant-numeric:tabular-nums;"/>
-              </div>
-              <div class="form-group" style="margin:0;">
                 <label class="form-label">Reference / Last 4</label>
                 @if (isStripeMethod()) {
                   <input class="form-control form-control-sm" [value]="stripeVerifiedRef() || 'Auto-filled after Stripe verification'"
@@ -1497,10 +1529,6 @@ export class AuditLogsDialogComponent implements OnInit {
                   <input class="form-control form-control-sm" [(ngModel)]="reference"
                          placeholder="e.g. 4242, Check #101"/>
                 }
-              </div>
-              <div class="form-group" style="margin:0;">
-                <label class="form-label">Payment Date</label>
-                <input type="date" class="form-control form-control-sm" [(ngModel)]="payDate"/>
               </div>
             </div>
 
@@ -1555,9 +1583,14 @@ export class AuditLogsDialogComponent implements OnInit {
       </div>
       <div class="modal-footer qp-footer">
         <div style="flex:1;font-size:12px;color:var(--ink-light);">
-          Net Due: <strong>{{ netAfterDiscount() | currency }}</strong>
+          Charges Due: <strong>{{ netAfterDiscount() | currency }}</strong>
+          @if (addTipsEnabled()) {
+            <span style="margin-left:10px;color:var(--jade);">Total Paid: <strong>{{ totalCollectedAmount() | currency }}</strong></span>
+          }
         </div>
-        <button class="btn btn-outline" type="button" (click)="printReceipt()">🖨 Print Receipt</button>
+        <button class="btn btn-outline" type="button" (click)="printReceipt()" [disabled]="saving()">
+          {{ saving() ? "Saving…" : "🖨 Print Receipt" }}
+        </button>
         <button class="btn btn-ghost" (click)="closeDialog()">Cancel</button>
         @if (method === 'STRIPE_ONLINE') {
           @if (!stripeOnlineReady()) {
@@ -1587,8 +1620,10 @@ export class AuditLogsDialogComponent implements OnInit {
   `,
   styles: [`
     .qp-modal { display:flex; flex-direction:column; max-height:88vh; }
-    .qp-header { padding:12px 18px; border-bottom:1px solid var(--stone-mid); display:flex; align-items:center; justify-content:space-between; }
+    .qp-header { padding:12px 18px; border-bottom:1px solid var(--stone-mid); display:flex; align-items:center; justify-content:space-between; gap:12px; }
     .qp-header h3 { font-family:var(--font-display); font-size:19px; color:var(--jade); }
+    .qp-hdr-right { display:flex; align-items:center; gap:8px; margin-left:auto; }
+    .qp-hdr-date-lbl { font-size:11px; font-weight:700; color:var(--ink-mid); white-space:nowrap; margin:0; }
     .qp-body { padding:14px 18px; overflow-y:auto; flex:1; }
     .qp-footer { padding:10px 18px; border-top:1px solid var(--stone-mid); display:flex; align-items:center; gap:8px; }
     .qp-split { display:grid; grid-template-columns:40% 1fr; gap:14px; align-items:start; }
@@ -1607,10 +1642,22 @@ export class AuditLogsDialogComponent implements OnInit {
     .qp-tbl th { text-align:left; padding:5px 8px; background:var(--stone); color:var(--ink-mid); font-weight:600; border-bottom:1px solid var(--stone-mid); }
     .qp-tbl td { padding:5px 8px; border-bottom:1px solid var(--stone); }
     .qp-tbl code { font-size:10px; background:var(--stone); padding:1px 4px; border-radius:3px; }
-    .qp-totals-bar { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
-    .qp-stat { background:var(--stone); border:1px solid var(--stone-mid); border-radius:8px; padding:8px 10px; display:flex; flex-direction:column; gap:2px; }
-    .qp-stat-lbl { font-size:10px; text-transform:uppercase; letter-spacing:.05em; color:var(--ink-light); font-weight:700; }
-    .qp-stat-val { font-size:15px; font-weight:700; color:var(--ink); text-align:right; font-variant-numeric:tabular-nums; }
+    .qp-ledger { background:#fff; border:1px solid var(--stone-mid); border-radius:8px; overflow:hidden; }
+    .qp-ledger-row { display:grid; grid-template-columns:128px 1fr 122px; gap:10px; align-items:center; padding:7px 12px; border-bottom:1px solid var(--stone); }
+    .qp-ledger-row:last-child { border-bottom:none; }
+    .qp-ledger-total { background:var(--stone); font-weight:700; }
+    .qp-lbl { font-size:12px; font-weight:600; color:var(--ink); }
+    .qp-ctrl { min-width:0; }
+    .qp-disc-ctrls { display:flex; align-items:center; gap:6px; }
+    .qp-disc-ctrls select { flex:1; min-width:0; }
+    .qp-disc-val-wrap { display:flex; align-items:center; gap:4px; flex-shrink:0; }
+    .qp-unit-tag { font-size:12px; font-weight:700; color:var(--ink-mid); }
+    .qp-sub-hint { font-size:11px; color:var(--ink-light); }
+    .qp-amt { text-align:right; font-size:13px; font-weight:700; color:var(--ink); font-variant-numeric:tabular-nums; }
+    .qp-amt-val { display:block; padding-right:9px; text-align:right; }
+    .qp-amt-input { text-align:right; font-variant-numeric:tabular-nums; width:100%; font-weight:600; box-sizing:border-box; padding-right:8px; -moz-appearance:textfield; }
+    .qp-amt-input::-webkit-inner-spin-button,
+    .qp-amt-input::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
     .qp-box { padding:9px 11px; background:var(--stone); border:1px solid var(--stone-mid); border-radius:8px; }
     .qp-grid-2 { display:grid; grid-template-columns:1fr 1fr; gap:8px 10px; }
     .form-control-sm { padding:5px 8px; font-size:12px; height:32px; }
@@ -1620,6 +1667,8 @@ export class AuditLogsDialogComponent implements OnInit {
 export class QuickPayDialogComponent implements OnInit, OnDestroy {
   chargeAmount = 0;
   amount = 0;
+  tipAmountText = "0.00";
+  addTipsEnabled = signal(false);
   method = "CARD";
   reference = "";
   payDate = localDateStr();
@@ -1635,6 +1684,11 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
   discountType: "NONE" | "FLAT" | "PCT" = "NONE";
   discountValue = 0;
   hasExistingPayment = false;
+  postedPaidAmount = 0;
+  postedTipAmount = 0;
+  private savedPaymentSnapshot: any = null;
+  private paymentSavedInSession = false;
+  private lastAppliedTip = 0;
 
   stripeStatus = signal<any>(null);
   stripeOnlineReady = signal(false);
@@ -1658,8 +1712,10 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
     private billSvc: BillingService
   ) {
     this.chargeAmount = Number(data.appointment?.chargeAmount ?? 0);
-    this.amount = data.paidAmount != null ? Number(data.paidAmount) : 0;
-    this.hasExistingPayment = data.paidAmount != null && Number(data.paidAmount) > 0;
+    const existingPaid = data.paidAmount != null ? Number(data.paidAmount) : 0;
+    this.hasExistingPayment = existingPaid > 0;
+    this.postedPaidAmount = existingPaid;
+    this.amount = this.hasExistingPayment ? existingPaid : this.chargeAmount;
   }
 
   ngOnInit(): void {
@@ -1672,6 +1728,10 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
         }
       },
       error: () => this.stripeStatus.set({ enabled: false, authenticated: false })
+    });
+    this.billSvc.getTenantFeatures().subscribe({
+      next: res => this.addTipsEnabled.set(res?.features?.["ADD_TIPS"] === true),
+      error: () => this.addTipsEnabled.set(false)
     });
     this.http.get<DiscountCode[]>(`${environment.apiUrl}/discount-codes?activeOnly=true`).subscribe({
       next: rows => this.discountCodes.set(rows || []),
@@ -1710,21 +1770,32 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
     this.http.get<any>(`${environment.apiUrl}/appointments/${apptId}/payment`).subscribe({
       next: p => {
         if (p) {
-          this.hasExistingPayment = true;
-          if (p.amount != null) this.amount = Number(p.amount);
-          if (p.method) this.method = p.method;
-          if (p.reference != null) this.reference = p.reference;
-          if (p.paymentDate) this.payDate = p.paymentDate;
-          if (p.discountType && p.discountType !== "NONE") {
-            this.selectedDiscountCodeId = p.discountCodeId ?? null;
-            this.discountCode = p.discountCode ?? "";
-            this.discountType = p.discountType;
-            this.discountValue = Number(p.discountValue ?? 0);
-          }
+          this.applySavedPaymentState(p);
         }
       },
       error: () => { }
     });
+  }
+
+  private applySavedPaymentState(p: any) {
+    this.hasExistingPayment = true;
+    this.savedPaymentSnapshot = p;
+    const existingTip = p.tipAmount != null ? Number(p.tipAmount) : 0;
+    const existingTotal = p.amount != null ? Number(p.amount) : 0;
+    this.postedPaidAmount = Number(existingTotal.toFixed(2));
+    this.postedTipAmount = Number(existingTip.toFixed(2));
+    this.lastAppliedTip = this.postedTipAmount;
+    if (p.amount != null) this.amount = this.postedPaidAmount;
+    this.tipAmountText = existingTip > 0 ? existingTip.toFixed(2) : "0.00";
+    if (p.method) this.method = p.method;
+    if (p.reference != null) this.reference = p.reference;
+    if (p.paymentDate) this.payDate = p.paymentDate;
+    if (p.discountType && p.discountType !== "NONE") {
+      this.selectedDiscountCodeId = p.discountCodeId ?? null;
+      this.discountCode = p.discountCode ?? "";
+      this.discountType = p.discountType;
+      this.discountValue = Number(p.discountValue ?? 0);
+    }
   }
 
   customerFullName(): string {
@@ -1745,8 +1816,8 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
   }
 
   finalOutstandingAmount(): number {
-    const paid = Math.max(0, Number(this.amount) || 0);
-    return Number(Math.max(0, this.netAfterDiscount() - paid).toFixed(2));
+    const totalDueWithTip = this.netAfterDiscount() + this.parsedTipAmount();
+    return Number(Math.max(0, totalDueWithTip - this.postedPaidAmount).toFixed(2));
   }
 
   private resolveAppointmentLocation() {
@@ -1771,7 +1842,7 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
         }
         if (found) this.apptLocation.set(found);
       },
-      error: () => {}
+      error: () => { }
     });
   }
 
@@ -1787,13 +1858,128 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
     }
   }
 
+  private hasUnsavedChanges(): boolean {
+    if (!this.hasExistingPayment || !this.savedPaymentSnapshot) return true;
+    const p = this.savedPaymentSnapshot;
+    const curAmt = Number((Number(this.amount) || 0).toFixed(2));
+    const savedAmt = Number((Number(p.amount) || 0).toFixed(2));
+    const curTip = this.parsedTipAmount();
+    const savedTip = Number((Number(p.tipAmount) || 0).toFixed(2));
+    const curRef = (this.reference || "").trim();
+    const savedRef = (p.reference || "").trim();
+    const curDiscType = this.discountType || "NONE";
+    const savedDiscType = p.discountType || "NONE";
+    const curDiscVal = curDiscType === "NONE" ? 0 : Number((Number(this.discountValue) || 0).toFixed(2));
+    const savedDiscVal = savedDiscType === "NONE" ? 0 : Number((Number(p.discountValue) || 0).toFixed(2));
+    return Math.abs(curAmt - savedAmt) >= 0.01
+      || Math.abs(curTip - savedTip) >= 0.01
+      || this.method !== (p.method || "CARD")
+      || this.payDate !== (p.paymentDate || "")
+      || curRef !== savedRef
+      || curDiscType !== savedDiscType
+      || Math.abs(curDiscVal - savedDiscVal) >= 0.01;
+  }
+
   printReceipt() {
+    const apptId = this.data?.appointment?.id;
+    if (!this.hasUnsavedChanges()) {
+      if (apptId) {
+        this.http.get<any>(`${environment.apiUrl}/appointments/${apptId}/payment`).subscribe({
+          next: p => this.renderAndPrintReceipt(p ?? this.savedPaymentSnapshot),
+          error: () => this.renderAndPrintReceipt(this.savedPaymentSnapshot)
+        });
+      } else {
+        this.renderAndPrintReceipt(this.savedPaymentSnapshot);
+      }
+      return;
+    }
+
+    if (this.isStripeMethod()) {
+      this.error.set("Complete and verify the Stripe payment before printing a receipt.");
+      return;
+    }
+
+    const total = Number((Number(this.amount ?? 0)).toFixed(2));
+    const tip = this.parsedTipAmount();
+    const hasDiscount = this.discountType !== "NONE" && this.computedDiscountAmount() > 0;
+    if (total < 0 || Number.isNaN(total) || (total === 0 && !hasDiscount)) {
+      this.error.set("Enter a valid amount.");
+      return;
+    }
+    if (tip > 0 && total < tip) {
+      this.error.set(`Paid amount ($${total.toFixed(2)}) cannot be less than Tips ($${tip.toFixed(2)}).`);
+      return;
+    }
+    if (this.discountType === "PCT" && (this.discountValue < 0 || this.discountValue > 100)) {
+      this.error.set("Discount percentage must be between 0 and 100.");
+      return;
+    }
+    const paidService = Number(Math.max(0, total - tip).toFixed(2));
+    if (!this.confirmAmountDifference(paidService)) return;
+
+    this.saving.set(true);
+    this.error.set("");
+    this.http.post(`${environment.apiUrl}/payments`, this.buildPaymentPayload(total, tip)).subscribe({
+      next: () => {
+        this.paymentSavedInSession = true;
+        this.snack.open("Payment saved.", "×", { duration: 2500 });
+        if (apptId) {
+          this.http.get<any>(`${environment.apiUrl}/appointments/${apptId}/payment`).subscribe({
+            next: p => {
+              this.saving.set(false);
+              if (p) this.applySavedPaymentState(p);
+              this.renderAndPrintReceipt(p ?? {
+                amount: total,
+                tipAmount: tip,
+                method: this.method,
+                reference: this.reference,
+                paymentDate: this.payDate,
+                discountCode: this.discountCode,
+                discountAmount: this.computedDiscountAmount()
+              });
+            },
+            error: () => {
+              this.saving.set(false);
+              this.renderAndPrintReceipt({
+                amount: total,
+                tipAmount: tip,
+                method: this.method,
+                reference: this.reference,
+                paymentDate: this.payDate,
+                discountCode: this.discountCode,
+                discountAmount: this.computedDiscountAmount()
+              });
+            }
+          });
+        } else {
+          this.saving.set(false);
+          this.postedPaidAmount = total;
+          this.postedTipAmount = tip;
+          this.renderAndPrintReceipt({
+            amount: total,
+            tipAmount: tip,
+            method: this.method,
+            reference: this.reference,
+            paymentDate: this.payDate,
+            discountCode: this.discountCode,
+            discountAmount: this.computedDiscountAmount()
+          });
+        }
+      },
+      error: e => {
+        this.saving.set(false);
+        this.error.set(e.error?.message ?? "Could not post payment before printing receipt.");
+      }
+    });
+  }
+
+  private renderAndPrintReceipt(savedPayment: any) {
     const appt = this.data?.appointment;
     const loc = this.apptLocation();
     const locName = loc?.name || appt?.locationName || "Your Own CRM";
     const locAddr = loc
       ? [loc.address1, [loc.city, [loc.state, loc.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")]
-          .filter(Boolean).join(", ")
+        .filter(Boolean).join(", ")
       : "";
     const fmt = (v: number) => Number(v || 0).toLocaleString("en-US", { style: "currency", currency: "USD" });
     const rows = this.chargeRows();
@@ -1810,15 +1996,24 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
           <td style="padding:4px 6px;border-bottom:1px solid #eee;text-align:right;">1</td>
           <td style="padding:4px 6px;border-bottom:1px solid #eee;text-align:right;">${fmt(this.chargeAmount)}</td>
         </tr>`;
-    const disc = this.computedDiscountAmount();
-    const paid = Math.max(0, Number(this.amount) || 0);
-    const refVal = this.isStripeMethod() ? this.stripeVerifiedRef() : this.reference;
+
+    const disc = savedPayment?.discountAmount != null
+      ? Number(savedPayment.discountAmount)
+      : this.computedDiscountAmount();
+    const discCodeLabel = savedPayment?.discountCode || this.discountCode;
+    const tip = Number(savedPayment?.tipAmount ?? 0);
+    const actualPaid = Number(savedPayment?.amount ?? 0);
+    const serviceNet = Number(Math.max(0, this.chargeAmount - disc).toFixed(2));
+    const totalWithTip = Number((serviceNet + tip).toFixed(2));
+    const outstanding = Number(Math.max(0, totalWithTip - actualPaid).toFixed(2));
+    const methodVal = savedPayment?.method || this.method;
+    const refVal = savedPayment?.reference ?? (this.isStripeMethod() ? this.stripeVerifiedRef() : this.reference);
+    const dateVal = savedPayment?.paymentDate || this.payDate;
+    const payNum = savedPayment?.paymentNumber;
     const custAddr = this.customerAddressLines().join(", ");
     const custDob = this.customerInfo()?.dob ? new Date(this.customerInfo()!.dob!).toLocaleDateString() : "";
 
-    const w = window.open("", "_blank");
-    if (!w) return;
-    w.document.write(`<!DOCTYPE html><html><head><title>Receipt - ${this.customerFullName()}</title></head>
+    printHtmlDocument(`<!DOCTYPE html><html><head><title>Receipt - ${this.customerFullName()}</title></head>
       <body style="font-family:Georgia,serif;padding:28px;max-width:540px;margin:0 auto;color:#1f2937;">
         <div style="text-align:center;margin-bottom:14px;">
           <h2 style="color:#1a4a3a;margin:0;">${locName}</h2>
@@ -1834,8 +2029,9 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
             ${custAddr ? `<div><b>Address:</b> ${custAddr}</div>` : ""}
           </div>
           <div style="text-align:right;">
+            ${payNum ? `<div><b>Payment #:</b> ${payNum}</div>` : ""}
             <div><b>Service Date:</b> ${appt?.apptDate || "—"}</div>
-            <div><b>Payment Date:</b> ${this.payDate}</div>
+            <div><b>Payment Date:</b> ${dateVal}</div>
             <div><b>Visit Type:</b> ${appt?.visitTypeName || "Visit"}</div>
           </div>
         </div>
@@ -1852,22 +2048,22 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
         </table>
         <table style="width:100%;font-size:13px;margin:12px 0;border-collapse:collapse;">
           <tr><td style="padding:3px 0;"><b>Total Charges:</b></td><td style="text-align:right;">${fmt(this.chargeAmount)}</td></tr>
-          ${disc > 0 ? `<tr><td style="padding:3px 0;"><b>Discount${this.discountCode ? ` (${this.discountCode})` : ""}:</b></td><td style="text-align:right;color:#1a4a3a;">−${fmt(disc)}</td></tr>` : ""}
-          <tr><td style="padding:3px 0;"><b>Net Due:</b></td><td style="text-align:right;">${fmt(this.netAfterDiscount())}</td></tr>
-          <tr><td style="padding:3px 0;"><b>Payment Method:</b></td><td style="text-align:right;">${this.quickPayMethodLabel(this.method)}</td></tr>
+          ${disc > 0 ? `<tr><td style="padding:3px 0;"><b>Discount${discCodeLabel ? ` (${discCodeLabel})` : ""}:</b></td><td style="text-align:right;color:#1a4a3a;">−${fmt(disc)}</td></tr>` : ""}
+          ${disc > 0 || tip > 0 ? `<tr><td style="padding:3px 0;"><b>Net Service Charges:</b></td><td style="text-align:right;">${fmt(serviceNet)}</td></tr>` : ""}
+          ${tip > 0 ? `<tr><td style="padding:3px 0;"><b>Tips:</b></td><td style="text-align:right;">${fmt(tip)}</td></tr>` : ""}
+          ${tip > 0 ? `<tr><td style="padding:3px 0;"><b>Total Amount (incl. Tips):</b></td><td style="text-align:right;"><b>${fmt(totalWithTip)}</b></td></tr>` : ""}
+          <tr><td style="padding:3px 0;"><b>Payment Method:</b></td><td style="text-align:right;">${this.quickPayMethodLabel(methodVal)}</td></tr>
           ${refVal ? `<tr><td style="padding:3px 0;"><b>Reference / Txn ID:</b></td><td style="text-align:right;">${refVal}</td></tr>` : ""}
         </table>
         <hr style="border:1px solid #e8dfd6;"/>
         <div style="display:flex;justify-content:space-between;font-size:17px;font-weight:700;color:#1a4a3a;padding:8px 0;">
-          <span>Amount Paid</span><span>${fmt(paid)}</span>
+          <span>Amount Paid</span><span>${fmt(actualPaid)}</span>
         </div>
-        <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;color:${this.finalOutstandingAmount() > 0 ? "#b91c1c" : "#1a4a3a"};">
-          <span>Final Outstanding</span><span>${fmt(this.finalOutstandingAmount())}</span>
+        <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;color:${outstanding > 0 ? "#b91c1c" : "#1a4a3a"};">
+          <span>Total Outstanding</span><span>${fmt(outstanding)}</span>
         </div>
         <p style="text-align:center;font-size:11px;color:#7a7a7a;margin-top:16px;">Thank you for your visit.</p>
-        <script>window.onload=()=>window.print();</script>
       </body></html>`);
-    w.document.close();
   }
 
   onDiscountCodeChange(codeId: number | null) {
@@ -1876,7 +2072,9 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
       this.discountCode = "";
       this.discountType = "NONE";
       this.discountValue = 0;
-      if (!this.hasExistingPayment) this.amount = 0;
+      const tip = this.parsedTipAmount();
+      this.lastAppliedTip = tip;
+      if (!this.hasExistingPayment) this.amount = Number((this.netAfterDiscount() + tip).toFixed(2));
       return;
     }
     const dc = this.discountCodes().find(d => d.id === codeId);
@@ -1885,7 +2083,9 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
       this.discountCode = dc.code;
       this.discountType = dc.discountType;
       this.discountValue = Number(dc.discountValue ?? 0);
-      this.amount = this.netAfterDiscount();
+      const tip = this.parsedTipAmount();
+      this.lastAppliedTip = tip;
+      this.amount = Number((this.netAfterDiscount() + tip).toFixed(2));
     }
   }
 
@@ -1897,7 +2097,9 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
       this.discountValue = 0;
     }
     if (this.discountType !== "NONE") {
-      this.amount = this.netAfterDiscount();
+      const tip = this.parsedTipAmount();
+      this.lastAppliedTip = tip;
+      this.amount = Number((this.netAfterDiscount() + tip).toFixed(2));
     }
   }
 
@@ -1920,7 +2122,11 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
 
   closeDialog() {
     this.resetStripeUi();
-    this.dialogRef.close();
+    if (this.paymentSavedInSession) {
+      this.dialogRef.close({ paid: true, amount: this.postedPaidAmount, tipAmount: this.postedTipAmount });
+    } else {
+      this.dialogRef.close();
+    }
   }
 
   isStripeMethod(): boolean {
@@ -1953,25 +2159,63 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
     }
   }
 
-  private validateStripeAmount(): number | null {
+  parsedTipAmount(): number {
+    if (!this.addTipsEnabled()) return 0;
+    const raw = Number(String(this.tipAmountText ?? "").replace(/[^0-9.-]/g, ""));
+    if (!Number.isFinite(raw) || raw <= 0) return 0;
+    return Number(raw.toFixed(2));
+  }
+
+  onTipChange() {
+    const newTip = this.parsedTipAmount();
+    const delta = Number((newTip - this.lastAppliedTip).toFixed(2));
+    if (Math.abs(delta) >= 0.001) {
+      const base = Math.max(0, Number(this.amount) || 0);
+      this.amount = Number(Math.max(newTip, base + delta).toFixed(2));
+      this.lastAppliedTip = newTip;
+    }
+  }
+
+  normalizeTipInput() {
+    this.onTipChange();
+    this.tipAmountText = this.parsedTipAmount().toFixed(2);
+  }
+
+  servicePaidAmount(): number {
+    const total = Math.max(0, Number(this.amount) || 0);
+    return Number(Math.max(0, total - this.parsedTipAmount()).toFixed(2));
+  }
+
+  totalCollectedAmount(): number {
+    return Number(Math.max(0, Number(this.amount) || 0).toFixed(2));
+  }
+
+  private validateStripeAmount(): { paidService: number; total: number } | null {
     if (!this.isStripeReady()) {
       this.error.set("Enable and authenticate Stripe under Settings → Payment Settings first.");
       return null;
     }
-    const paid = Number(this.amount ?? 0);
-    if (!Number.isFinite(paid) || paid <= 0) {
+    const total = Number((Number(this.amount ?? 0)).toFixed(2));
+    const tip = this.parsedTipAmount();
+    if (!Number.isFinite(total) || total <= 0) {
       this.error.set("Stripe payment amount must be greater than $0.00.");
       return null;
     }
-    return paid;
+    if (tip > 0 && total < tip) {
+      this.error.set(`Paid amount ($${total.toFixed(2)}) cannot be less than Tips ($${tip.toFixed(2)}).`);
+      return null;
+    }
+    const paidService = Number(Math.max(0, total - tip).toFixed(2));
+    return { paidService, total };
   }
 
-  private buildStripePayload(paid: number, readerId?: string) {
+  private buildStripePayload(totalAmount: number, readerId?: string) {
     return {
       invoiceId: this.data.appointment.invoiceId ?? null,
       invoiceIds: this.data.appointment.invoiceId ? [this.data.appointment.invoiceId] : [],
       appointmentId: this.data.appointment.id,
-      amount: paid,
+      amount: totalAmount,
+      tipAmount: this.parsedTipAmount(),
       readerId,
       discountCodeId: this.selectedDiscountCodeId,
       discountCode: this.discountCode || null,
@@ -1980,13 +2224,26 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
     };
   }
 
+  selectPaidAmount(event: Event) {
+    const input = event.target as HTMLInputElement | null;
+    if (input) setTimeout(() => input.select(), 0);
+  }
+
+  private confirmAmountDifference(paid: number): boolean {
+    if (this.addTipsEnabled()) return true;
+    const charged = this.netAfterDiscount();
+    if (Math.abs(paid - charged) < 0.01) return true;
+    const relation = paid < charged ? "less than" : "more than";
+    return confirm(`Paid amount ($${paid.toFixed(2)}) is ${relation} the charged amount ($${charged.toFixed(2)}). Do you want to save this payment?`);
+  }
+
   prepareStripeOnline() {
     this.error.set("");
-    const paid = this.validateStripeAmount();
-    if (paid == null) return;
+    const stripeAmt = this.validateStripeAmount();
+    if (stripeAmt == null || !this.confirmAmountDifference(stripeAmt.paidService)) return;
 
     this.saving.set(true);
-    this.billSvc.createStripeOnlineIntent(this.buildStripePayload(paid)).subscribe({
+    this.billSvc.createStripeOnlineIntent(this.buildStripePayload(stripeAmt.total)).subscribe({
       next: async res => {
         try {
           await this.loadStripeJs();
@@ -2033,13 +2290,13 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
 
   startStripeTerminal() {
     this.error.set("");
-    const paid = this.validateStripeAmount();
-    if (paid == null) return;
+    const stripeAmt = this.validateStripeAmount();
+    if (stripeAmt == null || !this.confirmAmountDifference(stripeAmt.paidService)) return;
     const readerId = (this.selectedReaderId || "").trim();
     if (!readerId) { this.error.set("Select or enter a Stripe Terminal reader ID."); return; }
 
     this.saving.set(true);
-    this.billSvc.startStripeTerminalPayment(this.buildStripePayload(paid, readerId)).subscribe({
+    this.billSvc.startStripeTerminalPayment(this.buildStripePayload(stripeAmt.total, readerId)).subscribe({
       next: res => {
         this.saving.set(false);
         this.stripeIntentId = res.paymentIntentId;
@@ -2140,28 +2397,13 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
     });
   }
 
-  save() {
-    if (this.isStripeMethod()) {
-      this.error.set("Use the Stripe payment controls above to process and verify Stripe payments.");
-      return;
-    }
-    const paid = Number(this.amount ?? 0);
-    const hasDiscount = this.discountType !== "NONE" && this.computedDiscountAmount() > 0;
-    if (paid < 0 || Number.isNaN(paid) || (paid === 0 && !hasDiscount)) {
-      this.error.set("Enter a valid amount.");
-      return;
-    }
-    if (this.discountType === "PCT" && (this.discountValue < 0 || this.discountValue > 100)) {
-      this.error.set("Discount percentage must be between 0 and 100.");
-      return;
-    }
-    this.saving.set(true);
-    this.error.set("");
-    this.http.post(`${environment.apiUrl}/payments`, {
+  private buildPaymentPayload(total: number, tip: number) {
+    return {
       customerId: this.data.appointment.customerId,
       invoiceIds: this.data.appointment.invoiceId ? [this.data.appointment.invoiceId] : [],
       appointmentId: this.data.appointment.id,
-      amount: paid,
+      amount: total,
+      tipAmount: tip,
       method: this.method,
       reference: this.reference,
       paymentDate: this.payDate,
@@ -2170,11 +2412,38 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
       discountType: this.discountType,
       discountValue: this.discountType === "NONE" ? 0 : Number(this.discountValue || 0),
       notes: `Payment for appointment on ${this.data.appointment.apptDate}`,
-    }).subscribe({
+    };
+  }
+
+  save() {
+    if (this.isStripeMethod()) {
+      this.error.set("Use the Stripe payment controls above to process and verify Stripe payments.");
+      return;
+    }
+    const total = Number((Number(this.amount ?? 0)).toFixed(2));
+    const tip = this.parsedTipAmount();
+    const hasDiscount = this.discountType !== "NONE" && this.computedDiscountAmount() > 0;
+    if (total < 0 || Number.isNaN(total) || (total === 0 && !hasDiscount)) {
+      this.error.set("Enter a valid amount.");
+      return;
+    }
+    if (tip > 0 && total < tip) {
+      this.error.set(`Paid amount ($${total.toFixed(2)}) cannot be less than Tips ($${tip.toFixed(2)}).`);
+      return;
+    }
+    if (this.discountType === "PCT" && (this.discountValue < 0 || this.discountValue > 100)) {
+      this.error.set("Discount percentage must be between 0 and 100.");
+      return;
+    }
+    const paidService = Number(Math.max(0, total - tip).toFixed(2));
+    if (!this.confirmAmountDifference(paidService)) return;
+    this.saving.set(true);
+    this.error.set("");
+    this.http.post(`${environment.apiUrl}/payments`, this.buildPaymentPayload(total, tip)).subscribe({
       next: () => {
         this.saving.set(false);
         this.snack.open("Payment posted successfully.", "×", { duration: 3000 });
-        this.dialogRef.close({ paid: true, amount: paid });
+        this.dialogRef.close({ paid: true, amount: total, tipAmount: tip });
       },
       error: e => {
         this.saving.set(false);

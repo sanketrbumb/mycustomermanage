@@ -16,11 +16,13 @@ import com.yourowncrm.model.Payment;
 import com.yourowncrm.model.Tenant;
 import com.yourowncrm.model.enums.InvoiceStatus;
 import com.yourowncrm.model.enums.PaymentMethod;
+import com.yourowncrm.model.enums.TenantFeatureKey;
 import com.yourowncrm.repository.AppointmentRepository;
 import com.yourowncrm.repository.InvoiceRepository;
 import com.yourowncrm.repository.PaymentRepository;
 import com.yourowncrm.repository.TenantRepository;
 import com.yourowncrm.service.BillingService;
+import com.yourowncrm.service.impl.TenantFeatureService;
 import com.yourowncrm.service.impl.TenantStripeSettingsService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,7 +33,10 @@ import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
 
-/** Stripe direct-account integration. Every API request uses the tenant's own encrypted API key. */
+/**
+ * Stripe direct-account integration. Every API request uses the tenant's own
+ * encrypted API key.
+ */
 @Service
 public class StripeConnectService {
     private final TenantRepository tenants;
@@ -40,17 +45,19 @@ public class StripeConnectService {
     private final PaymentRepository payments;
     private final TenantStripeSettingsService stripeSettings;
     private final BillingService billing;
+    private final TenantFeatureService featureService;
 
     public record IntentDetails(
             Long invoiceId,
             List<Long> invoiceIds,
             Long appointmentId,
             BigDecimal amount,
+            BigDecimal tipAmount,
             Long discountCodeId,
             String discountCode,
             String discountType,
-            BigDecimal discountValue
-    ) {}
+            BigDecimal discountValue) {
+    }
 
     public StripeConnectService(
             TenantRepository tenants,
@@ -58,13 +65,15 @@ public class StripeConnectService {
             AppointmentRepository appointments,
             PaymentRepository payments,
             TenantStripeSettingsService stripeSettings,
-            BillingService billing) {
+            BillingService billing,
+            TenantFeatureService featureService) {
         this.tenants = tenants;
         this.invoices = invoices;
         this.appointments = appointments;
         this.payments = payments;
         this.stripeSettings = stripeSettings;
         this.billing = billing;
+        this.featureService = featureService;
     }
 
     @Transactional
@@ -103,27 +112,30 @@ public class StripeConnectService {
 
     @Transactional
     public Map<String, Object> createOnlinePaymentIntent(UUID tenantId, Long invoiceId) {
-        return createOnlinePaymentIntent(tenantId, new IntentDetails(invoiceId, null, null, null, null, null, null, null));
+        return createOnlinePaymentIntent(tenantId,
+                new IntentDetails(invoiceId, null, null, null, null, null, null, null, null));
     }
 
     @Transactional
     public Map<String, Object> createOnlinePaymentIntent(UUID tenantId, IntentDetails details) {
+        BigDecimal tip = resolveAndValidateTip(tenantId, details.tipAmount());
         Tenant tenant = requireReadyTenant(tenantId);
         ensureUsd(tenant);
-        PaymentTarget target = resolvePaymentTarget(tenantId, details);
-        BigDecimal chargeAmount = resolveChargeAmount(details.amount(), target.maxAmount());
+        PaymentTarget target = resolvePaymentTarget(tenantId, details, tip);
+        BigDecimal chargeAmount = resolveChargeAmount(details.amount(), target.maxAmount(), tip);
         TenantStripeSettingsService.Credentials credentials = stripeSettings.credentials(tenantId);
 
         try {
             PaymentIntentCreateParams.Builder params = buildIntentParams(
-                    tenantId, target, chargeAmount, PaymentMethod.STRIPE_ONLINE.name(), details);
+                    tenantId, target, chargeAmount, tip, PaymentMethod.STRIPE_ONLINE.name(), details);
             params.setAutomaticPaymentMethods(
                     PaymentIntentCreateParams.AutomaticPaymentMethods.builder().setEnabled(true).build());
             PaymentIntent pi = PaymentIntent.create(
                     params.build(),
                     RequestOptions.builder()
                             .setApiKey(credentials.secretKey())
-                            .setIdempotencyKey("crm-" + tenantId + "-online-" + target.key() + "-" + chargeAmount.toPlainString() + "-" + System.currentTimeMillis())
+                            .setIdempotencyKey("crm-" + tenantId + "-online-" + target.key() + "-"
+                                    + chargeAmount.toPlainString() + "-" + System.currentTimeMillis())
                             .build());
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("paymentIntentId", pi.getId());
@@ -140,7 +152,8 @@ public class StripeConnectService {
 
     @Transactional
     public Map<String, Object> startTerminalPayment(UUID tenantId, Long invoiceId, String readerId) {
-        return startTerminalPayment(tenantId, readerId, new IntentDetails(invoiceId, null, null, null, null, null, null, null));
+        return startTerminalPayment(tenantId, readerId,
+                new IntentDetails(invoiceId, null, null, null, null, null, null, null, null));
     }
 
     @Transactional
@@ -148,25 +161,28 @@ public class StripeConnectService {
         if (readerId == null || readerId.isBlank()) {
             throw new BusinessException("Select or enter a Stripe Terminal reader ID.");
         }
+        BigDecimal tip = resolveAndValidateTip(tenantId, details.tipAmount());
         Tenant tenant = requireReadyTenant(tenantId);
         ensureUsd(tenant);
-        PaymentTarget target = resolvePaymentTarget(tenantId, details);
-        BigDecimal chargeAmount = resolveChargeAmount(details.amount(), target.maxAmount());
+        PaymentTarget target = resolvePaymentTarget(tenantId, details, tip);
+        BigDecimal chargeAmount = resolveChargeAmount(details.amount(), target.maxAmount(), tip);
         TenantStripeSettingsService.Credentials credentials = stripeSettings.credentials(tenantId);
 
         String cleanReader = readerId.trim();
         try {
             RequestOptions opts = RequestOptions.builder()
                     .setApiKey(credentials.secretKey())
-                    .setIdempotencyKey("crm-" + tenantId + "-terminal-" + cleanReader + "-" + target.key() + "-" + chargeAmount.toPlainString() + "-" + System.currentTimeMillis())
+                    .setIdempotencyKey("crm-" + tenantId + "-terminal-" + cleanReader + "-" + target.key() + "-"
+                            + chargeAmount.toPlainString() + "-" + System.currentTimeMillis())
                     .build();
             PaymentIntentCreateParams.Builder params = buildIntentParams(
-                    tenantId, target, chargeAmount, PaymentMethod.STRIPE_TERMINAL.name(), details);
+                    tenantId, target, chargeAmount, tip, PaymentMethod.STRIPE_TERMINAL.name(), details);
             params.addPaymentMethodType("card_present")
-                  .setCaptureMethod(PaymentIntentCreateParams.CaptureMethod.AUTOMATIC);
+                    .setCaptureMethod(PaymentIntentCreateParams.CaptureMethod.AUTOMATIC);
 
             PaymentIntent pi = PaymentIntent.create(params.build(), opts);
-            Reader reader = Reader.retrieve(cleanReader, RequestOptions.builder().setApiKey(credentials.secretKey()).build());
+            Reader reader = Reader.retrieve(cleanReader,
+                    RequestOptions.builder().setApiKey(credentials.secretKey()).build());
             Reader action = reader.processPaymentIntent(
                     ReaderProcessPaymentIntentParams.builder().setPaymentIntent(pi.getId()).build(),
                     RequestOptions.builder().setApiKey(credentials.secretKey()).build());
@@ -174,7 +190,8 @@ public class StripeConnectService {
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("paymentIntentId", pi.getId());
             result.put("readerId", cleanReader);
-            result.put("readerActionStatus", action.getAction() == null ? "processing" : action.getAction().getStatus());
+            result.put("readerActionStatus",
+                    action.getAction() == null ? "processing" : action.getAction().getStatus());
             result.put("amount", chargeAmount);
             result.put("currency", "usd");
             return result;
@@ -222,7 +239,8 @@ public class StripeConnectService {
         out.put("verified", false);
         out.put("status", pi.getStatus());
         out.put("transactionId", pi.getId());
-        if (failureMsg != null) out.put("failureMessage", failureMsg);
+        if (failureMsg != null)
+            out.put("failureMessage", failureMsg);
         return out;
     }
 
@@ -244,7 +262,8 @@ public class StripeConnectService {
 
         List<Long> invoiceIds = parseInvoiceIds(meta);
         Long appointmentId = meta.get("appointmentId") != null && !meta.get("appointmentId").isBlank()
-                ? Long.valueOf(meta.get("appointmentId").trim()) : null;
+                ? Long.valueOf(meta.get("appointmentId").trim())
+                : null;
         if (invoiceIds.isEmpty() && appointmentId == null) {
             throw new BusinessException("Stripe PaymentIntent metadata is missing invoice or appointment references.");
         }
@@ -283,6 +302,7 @@ public class StripeConnectService {
         req.setAppointmentId(appointmentId);
         req.setMethod(method);
         req.setAmount(amount);
+        req.setTipAmount(parseTipMetadata(meta));
         req.setPaymentDate(LocalDate.now());
         req.setReference(pi.getId());
         req.setNotes(method == PaymentMethod.STRIPE_TERMINAL
@@ -306,31 +326,35 @@ public class StripeConnectService {
             List<Invoice> invoices,
             Appointment appointment,
             BigDecimal maxAmount,
-            String description
-    ) {}
+            String description) {
+    }
 
-    private PaymentTarget resolvePaymentTarget(UUID tenantId, IntentDetails details) {
-        boolean hasInvoices = (details.invoiceIds() != null && !details.invoiceIds().isEmpty()) || details.invoiceId() != null;
+    private PaymentTarget resolvePaymentTarget(UUID tenantId, IntentDetails details, BigDecimal tip) {
+        boolean hasInvoices = (details.invoiceIds() != null && !details.invoiceIds().isEmpty())
+                || details.invoiceId() != null;
         if (hasInvoices) {
             List<Invoice> targetInvoices = resolveTargetInvoices(tenantId, details.invoiceId(), details.invoiceIds());
             Appointment appt = details.appointmentId() != null
                     ? appointments.findByIdAndTenantId(details.appointmentId(), tenantId).orElse(null)
                     : null;
-            String invNumbers = targetInvoices.stream().map(Invoice::getInvoiceNumber).collect(Collectors.joining(", "));
+            String invNumbers = targetInvoices.stream().map(Invoice::getInvoiceNumber)
+                    .collect(Collectors.joining(", "));
             String key = targetInvoices.stream().map(i -> i.getId().toString()).collect(Collectors.joining(","));
             return new PaymentTarget(key, targetInvoices.get(0).getCustomer().getId(),
-                    targetInvoices, appt, sumOutstanding(targetInvoices), "Invoice " + invNumbers);
+                    targetInvoices, appt, sumOutstanding(targetInvoices).add(tip), "Invoice " + invNumbers);
         }
         if (details.appointmentId() != null) {
             Appointment appt = appointments.findByIdAndTenantId(details.appointmentId(), tenantId)
                     .orElseThrow(() -> new BusinessException("Appointment was not found."));
             BigDecimal charge = appt.getChargeAmount() != null
-                    ? appt.getChargeAmount().setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
-            if (charge.signum() <= 0) {
+                    ? appt.getChargeAmount().setScale(2, RoundingMode.HALF_UP)
+                    : BigDecimal.ZERO;
+            BigDecimal totalMax = charge.add(tip);
+            if (totalMax.signum() <= 0) {
                 throw new BusinessException("Appointment has no charge amount to collect.");
             }
             return new PaymentTarget("appt-" + appt.getId(), appt.getCustomer().getId(),
-                    List.of(), appt, charge, "Appointment on " + appt.getApptDate());
+                    List.of(), appt, totalMax, "Appointment on " + appt.getApptDate());
         }
         throw new BusinessException("Select at least one invoice or appointment to pay.");
     }
@@ -339,6 +363,7 @@ public class StripeConnectService {
             UUID tenantId,
             PaymentTarget target,
             BigDecimal chargeAmount,
+            BigDecimal tip,
             String paymentMethod,
             IntentDetails details) {
         PaymentIntentCreateParams.Builder b = PaymentIntentCreateParams.builder()
@@ -349,12 +374,17 @@ public class StripeConnectService {
                 .putMetadata("customerId", target.customerId().toString())
                 .putMetadata("paymentMethod", paymentMethod);
 
+        if (tip.compareTo(BigDecimal.ZERO) > 0) {
+            b.putMetadata("tipAmount", tip.toPlainString());
+        }
+
         if (!target.invoices().isEmpty()) {
-            String invNumbers = target.invoices().stream().map(Invoice::getInvoiceNumber).collect(Collectors.joining(", "));
+            String invNumbers = target.invoices().stream().map(Invoice::getInvoiceNumber)
+                    .collect(Collectors.joining(", "));
             String invIds = target.invoices().stream().map(i -> i.getId().toString()).collect(Collectors.joining(","));
             b.putMetadata("invoiceId", target.invoices().get(0).getId().toString())
-             .putMetadata("invoiceIds", invIds)
-             .putMetadata("invoiceNumber", invNumbers);
+                    .putMetadata("invoiceIds", invIds)
+                    .putMetadata("invoiceNumber", invNumbers);
         }
         if (target.appointment() != null) {
             b.putMetadata("appointmentId", target.appointment().getId().toString());
@@ -362,9 +392,12 @@ public class StripeConnectService {
 
         if (details.discountType() != null && !"NONE".equalsIgnoreCase(details.discountType())) {
             b.putMetadata("discountType", details.discountType());
-            if (details.discountCodeId() != null) b.putMetadata("discountCodeId", details.discountCodeId().toString());
-            if (details.discountCode() != null) b.putMetadata("discountCode", details.discountCode());
-            if (details.discountValue() != null) b.putMetadata("discountValue", details.discountValue().toPlainString());
+            if (details.discountCodeId() != null)
+                b.putMetadata("discountCodeId", details.discountCodeId().toString());
+            if (details.discountCode() != null)
+                b.putMetadata("discountCode", details.discountCode());
+            if (details.discountValue() != null)
+                b.putMetadata("discountValue", details.discountValue().toPlainString());
         }
         return b;
     }
@@ -405,16 +438,43 @@ public class StripeConnectService {
                 .setScale(2, RoundingMode.HALF_UP);
     }
 
-    private BigDecimal resolveChargeAmount(BigDecimal requested, BigDecimal totalOutstanding) {
-        if (requested == null) return totalOutstanding;
+    private BigDecimal resolveChargeAmount(BigDecimal requested, BigDecimal totalOutstanding, BigDecimal tip) {
+        if (requested == null)
+            return totalOutstanding;
         BigDecimal scaled = requested.setScale(2, RoundingMode.HALF_UP);
         if (scaled.signum() <= 0) {
             throw new BusinessException("Stripe payment amount must be greater than $0.00.");
+        }
+        if (scaled.compareTo(tip) < 0) {
+            throw new BusinessException("Stripe payment amount must be at least the tip amount.");
         }
         if (scaled.compareTo(totalOutstanding) > 0) {
             throw new BusinessException("Payment amount cannot exceed outstanding invoice balance.");
         }
         return scaled;
+    }
+
+    private BigDecimal resolveAndValidateTip(UUID tenantId, BigDecimal rawTip) {
+        if (rawTip == null)
+            return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        if (rawTip.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException("Tip amount cannot be negative.");
+        }
+        BigDecimal tip = rawTip.setScale(2, RoundingMode.HALF_UP);
+        if (tip.compareTo(BigDecimal.ZERO) > 0 && featureService != null) {
+            featureService.requireEnabled(
+                    tenantId,
+                    TenantFeatureKey.ADD_TIPS,
+                    "Add Tips feature is not enabled for this tenant.");
+        }
+        return tip;
+    }
+
+    private BigDecimal parseTipMetadata(Map<String, String> meta) {
+        String raw = meta.get("tipAmount");
+        if (raw == null || raw.isBlank())
+            return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        return new BigDecimal(raw.trim()).setScale(2, RoundingMode.HALF_UP);
     }
 
     private List<Long> parseInvoiceIds(Map<String, String> meta) {
@@ -432,7 +492,8 @@ public class StripeConnectService {
 
     private void applyDiscountMetadata(PaymentRequest req, Map<String, String> meta) {
         String dType = meta.get("discountType");
-        if (dType == null || dType.isBlank() || "NONE".equalsIgnoreCase(dType)) return;
+        if (dType == null || dType.isBlank() || "NONE".equalsIgnoreCase(dType))
+            return;
         req.setDiscountType(dType);
         if (meta.get("discountCodeId") != null && !meta.get("discountCodeId").isBlank()) {
             req.setDiscountCodeId(Long.valueOf(meta.get("discountCodeId")));

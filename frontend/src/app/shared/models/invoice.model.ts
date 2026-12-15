@@ -28,6 +28,7 @@ export interface InvoiceLineItem {
   quantity: number;
   unitPrice: number;
   totalPrice: number;
+  tip?: boolean;
 }
 
 export interface ReportSummary {
@@ -38,6 +39,9 @@ export interface ReportSummary {
   cancelledAppointments: number;
   grossBilled: number;
   totalCollected: number;
+  totalTips?: number;
+  tipsBilled?: number;
+  serviceCollected?: number;
   outstanding: number;
   completionRate: number;
   revenueByVisitType: Record<string, number>;

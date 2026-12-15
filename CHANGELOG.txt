@@ -534,7 +534,148 @@ Project: Your Own CRM (c:\Git\yourowncrm-git-ready\yourowncrm)
      `npm.cmd --prefix frontend run build -- --configuration=development`
      (10.422s).
 
+25. Tenant Subdomain Routing & Low-Cost Google Cloud Deployment Package
+   - Added `TenantSubdomainResolver` (`TenantSubdomainResolver.java`) to extract
+     single-label tenant slugs from `X-Forwarded-Host` / `Host` headers
+     (`<slug>.<baseDomain>` or `<slug>.localhost` locally), block reserved
+     subdomains (`www`, `app`, `api`, `admin`, etc.), and resolve tenant base
+     URLs cleanly.
+   - Added `/api/public/tenant-context` in `PublicController.java`, blocked
+     reserved slugs on signup/availability checks, and returned `workspaceUrl`.
+   - Enforced workspace-subdomain login matching in `AuthController.login()`.
+   - Updated `SecurityConfig.java` to support `app.cors.allowed-origin-patterns`
+     and automatic `https://<baseDomain>` / `https://*.<baseDomain>` patterns
+     when `app.domain.base-domain` is configured; updated
+     `SubscriptionController.java` checkout redirect URLs to preserve the
+     tenant's subdomain; enabled `server.forward-headers-strategy: framework`
+     in `application.yml`.
+   - Added `tenant-host.utils.ts`, configured `baseDomain: 'busaalcsm.com'` in
+     `environment.prod.ts`, updated `LoginComponent` (`login.component.ts`) to
+     auto-detect and lock the workspace from `<slug>.busaalcsm.com`, and
+     updated `SignupComponent` (`signup.component.ts`) to preview and navigate
+     to the new tenant subdomain URL.
+   - Created low-cost Google Cloud Compute Engine (`e2-micro` Always Free in
+     `us-central1` + 2GB swap + Google Secret Manager + Cloud KMS + Nginx
+     wildcard SSL `*.busaalcsm.com`) scripts and beginner guide under
+     `deploy/gcp/` (`provision-gcp.sh`, `vm-setup.sh`, `deploy-release.sh`,
+     `README.md`).
+   - Updated `V11__dynamic_roles.sql` to guard `idx_role_perms_role` creation
+     when migrating fresh databases before `V22` runs, updated
+     `deploy/gcp/vm-setup.sh` to install PostgreSQL 16 non-interactively and
+     grant Nginx traversal (`chmod 755`), and cleared `baseDomain` in
+     `environment.prod.ts` so the same production build serves both Test
+     (`*.test.busaalcsm.com`) and Prod (`*.busaalcsm.com`) via
+     `/api/public/tenant-context`.
+   - Added Flyway migration `V39__align_enum_columns_to_varchar.sql` to
+     convert `users.role`, `invoices.status`, and `resource_schedules.day_of_week`
+     from V1 PostgreSQL enum types to `VARCHAR`, matching JPA `@Enumerated(EnumType.STRING)`.
+   - Added `@Transactional` and default `timezone` (`America/New_York`) and
+     `currencyCode` (`USD`) initialization in `Tenant.java` and
+     `PublicController.signup()` so new tenant signups persist cleanly without
+     null-constraint failures.
+   - Added tests `tenantSubdomainResolver_extractsTenantSlugsAndRejectsReservedOrRootHosts`
+     and `subdomainContextAndLogin_enforceTenantSubdomainMatch`; verified with
+     `mvn -f backend/pom.xml -o clean test` (34 tests run, 0 failures, 0
+     errors, 0 skipped, BUILD SUCCESS) and
+     `npm.cmd --prefix frontend run build -- --configuration=development`
+     (28.659s).
+
+26. Patient Reminder Opt-In Guards, Appt Status Label Color & Quick-Pay UX Fixes
+   - Added `/api/customers/reminder-settings` and email/settings opt-in
+     validation (`validateReminderOptIn`) in `CustomerController.java`.
+   - Updated Patient Details (`customer-list.component.ts`) to enable `Opt in
+     to Email Reminders` only when enabled under Settings → Email, require an
+     email address when opted in, and hide `Opt in to SMS Reminders`.
+   - Updated Appt Statuses (`visit-status-list.component.ts`) so status labels
+     render in readable dark ink rather than status `colorHex`.
+   - Updated Appointment → Collect Payment (`QuickPayDialogComponent` in
+     `appointment-dialog.component.ts`) to default `Paid ($)` to the charge
+     amount, select all digits on click/focus, and ask for confirmation when
+     the entered paid amount differs from the charged amount without blocking
+     saving.
+   - Added `customerController_enforcesEmailAndSettingsOptInForEmailReminders`
+     in `TenantIsolationControllerTest.java`; verified with
+     `mvn -f backend/pom.xml -o clean test package` (35 tests run, 0
+     failures, 0 errors, 0 skipped, BUILD SUCCESS) and
+     `ng build --configuration=production` (28.906s).
 
 
 
 
+
+27. Roles Backfill, Staff Role Dropdown & RBAC Error Handling Fixes
+    - Added `V40__backfill_missing_default_roles.sql` to idempotently seed
+      `SUPER_ADMIN`, `MANAGER`, and `STAFF` roles + default permissions for any
+      existing tenant with 0 rows in `roles`, and backfill `users.role_name`
+      when null.
+    - Updated `RoleController.java` so `GET /api/roles` allows
+      `SUBSCRIPTION_MANAGE`, `USER_VIEW`, `USER_CREATE`, or `USER_EDIT` (instead
+      of blocking staff-view/edit users), self-heals via `RoleSeeder` if a
+      tenant has 0 roles, and trims role names/descriptions on create/update.
+    - Updated `UserServiceImpl.java` to infer the coarse `UserRole` from a
+      custom/renamed role's granted permissions (preventing renamed admin roles
+      like `"Admin"` from being downgraded to `STAFF`), validate non-blank
+      first/last names, parse blank/string `locationId` safely, and prevent
+      deactivating one's own account or the last active `SUPER_ADMIN`.
+    - Updated `JwtAuthenticationFilter.java` to return HTTP 401 (revoking the
+      stale session/token) instead of throwing an unhandled
+      `ResponseStatusException` when an account is deactivated or locked.
+    - Updated `staff-list.component.ts` to fall back to default/current role
+      options when `roles()` is empty or missing a user's role, match `roleName`
+      in the table filter, report missing required fields when the form is
+      invalid, and surface HTTP status details when `e.error?.message` is absent.
+    - Updated `roles.component.ts` to display `loadError` instead of silently
+      swallowing `GET /api/roles` errors into `"No roles yet."`, and validate/trim
+      role names client-side before submission.
+    - Added `roleController_backfillsDefaultRolesWhenEmptyAndTrimsNewRoleNames`
+      (`TenantIsolationControllerTest.java`) and
+      `userService_preservesPrivilegedRoleForRenamedAdminAndRejectsBlankNames`
+      (`TenantIsolationServiceTest.java`); verified with
+      `mvn -f backend/pom.xml -o clean test` (37 tests run, 0 failures, 0
+      errors, 0 skipped, BUILD SUCCESS) and
+      `npm.cmd --prefix frontend run build -- --configuration=development`
+      (34.155s).
+
+28. Tenancy Features Table & Add Tips in Payment (`ADD_TIPS`)
+    - Added Flyway migration `V41__tenant_features_and_payment_tips.sql` creating
+      `tenant_features` (`tenant_id`, `feature_key`, `enabled`, `updated_by`)
+      and adding `payments.tip_amount` (`NUMERIC(10,2) DEFAULT 0.00`) and
+      `invoice_line_items.is_tip` (`BOOLEAN DEFAULT FALSE`).
+    - Added `TenantFeatureKey` (`ADD_TIPS`), `TenantFeature`,
+      `TenantFeatureRepository`, `TenantFeatureService`, and
+      `/api/settings/features` (`GET`) & `/api/settings/features/{featureKey}`
+      (`PUT`, requires `SETTINGS_EDIT`) in `SettingsController.java`.
+    - Updated `BillingServiceImpl.java`, `StripeConnectService.java`,
+      `StripeConnectController.java`, `Payment.java`, `InvoiceLineItem.java`,
+      `PaymentRequest.java`, `PaymentResponse.java`, `InvoiceRequest.java`,
+      `InvoiceResponse.java`, `AppointmentController.java`, and `ReportSummary.java`
+      to enforce `ADD_TIPS` before accepting positive tips, default tips to
+      `0.00`, include tips in collected amounts (manual & Stripe) and invoice
+      gross totals, exclude `isTip` line items from percentage/flat service
+      discounts, prevent zero-amount or duplicate tip lines across appointment
+      invoice generation and edits, and expose `totalTips`, `tipsBilled`, and
+      `serviceCollected` in Daily/Monthly/YTD reports.
+    - Updated frontend UI in `settings.component.ts` (`ADD_TIPS` toggle in
+      Payment Settings), `appointment-dialog.component.ts` (`QuickPayDialogComponent`),
+      `payment-form.component.ts`, `invoice-list.component.ts`,
+      `reports.component.ts`, `billing.service.ts`, and `invoice.model.ts`.
+    - Added `settingsController_readsAndUpdatesTenancyFeaturesScopedToTenant`
+      (`TenantIsolationControllerTest.java`) and
+      `billingTips_enforceFeatureFlagExcludeDiscountsAvoidDuplicatesAndReportSeparately`
+      + `stripeConnect_forwardsTipMetadataAndRejectsTipWhenFeatureDisabled`
+      (`TenantIsolationServiceTest.java`); verified with
+      `mvn -f backend/pom.xml -o clean test` (40 tests run, 0 failures, 0
+      errors, 0 skipped, BUILD SUCCESS) and
+      `npm.cmd --prefix frontend run build -- --configuration=development`
+      (19.856s).
+    - Updated Payment UI in `appointment-dialog.component.ts` (`QuickPayDialogComponent`)
+      and `payment-form.component.ts` (`Add Payment`): moved `Payment Date` to
+      the header right corner and stacked ledger line items in order (`Total
+      Charges`, `Discount` with code + %/$ + left-aligned amount, `Tips` if
+      `ADD_TIPS` enabled with left-aligned tip input, left-aligned `Paid`, and
+      left-aligned `Total Outstanding`); verified with `ng build` (15.410s).
+
+- [2026-12-14] Payment UI & Tips Enhancements:
+  * Added tenant-level configured Charge Code for Tips (`V42__tenant_tip_charge_code.sql`, `Tenant.tipChargeCodeId`, `TenantFeatureService`, `SettingsController`, `SettingsComponent` Payment Settings dropdown) and populated configured tip charge codes on generated/updated invoice tip lines in `BillingServiceImpl`.
+  * Updated `QuickPayDialogComponent`, `PaymentFormComponent`, and `InvoiceListComponent` to remove `−` before `$0.00` when no discount is applied, right-align all amount values and inputs vertically, and bypass the charge-vs-paid mismatch confirmation when `ADD_TIPS` is enabled.
+  * Fixed `Total Outstanding` calculation to track actual posted/saved payments (not unsaved pre-populated input defaults), auto-update pre-populated `Paid ($)` when Tips change, auto-save unsaved non-Stripe payments before `Print Receipt` so the receipt reflects the actual persisted DB payment, and print via hidden same-origin iframe (`print.util.ts`) so Print Preview never locks the CRM window.

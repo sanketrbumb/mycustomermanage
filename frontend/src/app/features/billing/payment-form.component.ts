@@ -8,6 +8,7 @@ import { AdminService } from "../../core/services/admin.service";
 import { Invoice } from "../../shared/models/invoice.model";
 import { Customer, Resource, Location, User, DiscountCode } from "../../shared/models/admin.model";
 import { localDateStr } from "../../shared/utils/date.utils";
+import { printHtmlDocument } from "../../shared/utils/print.util";
 import { AuditLogsDialogComponent } from "../schedule/appointment-dialog.component";
 
 interface Payment {
@@ -16,6 +17,7 @@ interface Payment {
   customerId: number;
   customerFullName: string;
   amount: number;
+  tipAmount?: number;
   chargeAmount?: number;
   discountAmount?: number;
   discountCode?: string;
@@ -90,7 +92,11 @@ interface Payment {
           <thead>
             <tr>
               <th>Payment #</th><th>Customer</th><th>Invoice(s)</th>
-              <th>Date</th><th>Method</th><th style="text-align:right;">Amount</th><th>Reference</th><th>Actions</th>
+              <th>Date</th><th>Method</th>
+              @if (showTipsColumn()) {
+                <th style="text-align:right;">Tips</th>
+              }
+              <th style="text-align:right;">Amount</th><th>Reference</th><th>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -107,7 +113,12 @@ interface Payment {
                     {{ methodLabel(p.method) }}
                   </span>
                 </td>
-                <td style="font-weight:700;text-align:right;">{{ p.amount | currency }}</td>
+                @if (showTipsColumn()) {
+                  <td style="text-align:right;font-variant-numeric:tabular-nums;color:var(--ink-mid);">
+                    {{ (p.tipAmount ?? 0) > 0 ? ((p.tipAmount ?? 0) | currency) : "—" }}
+                  </td>
+                }
+                <td style="font-weight:700;text-align:right;font-variant-numeric:tabular-nums;">{{ p.amount | currency }}</td>
                 <td style="font-size:12px;color:var(--ink-light);">
                   {{ p.reference || "—" }}
                 </td>
@@ -118,7 +129,7 @@ interface Payment {
               </tr>
             }
             @if (!filtered().length) {
-              <tr><td colspan="8" style="text-align:center;padding:32px;color:var(--ink-light);">
+              <tr><td [attr.colspan]="showTipsColumn() ? 9 : 8" style="text-align:center;padding:32px;color:var(--ink-light);">
                 @if (payments().length) { No payments match the current filters. }
                 @else { No payments yet. Post a payment using the button above. }
               </td></tr>
@@ -135,9 +146,13 @@ interface Payment {
     @if (showAdd()) {
       <div class="crm-overlay">
         <div class="crm-modal modal-wide" (click)="$event.stopPropagation()">
-          <div class="modal-header">
+          <div class="modal-header" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
             <h3>Add Payment</h3>
-            <button class="close-btn" (click)="showAdd.set(false)">✕</button>
+            <div style="display:flex;align-items:center;gap:8px;margin-left:auto;">
+              <label style="font-size:11px;font-weight:700;color:var(--ink-mid);white-space:nowrap;margin:0;">Payment Date</label>
+              <input type="date" class="form-control" [(ngModel)]="addDate" style="width:146px;padding:4px 8px;font-size:12px;height:32px;"/>
+              <button class="close-btn" (click)="showAdd.set(false)">✕</button>
+            </div>
           </div>
           <div class="modal-body">
 
@@ -193,11 +208,7 @@ interface Payment {
               </div>
             </div>
 
-            <div class="g3" style="margin-top:14px;">
-              <div class="form-group">
-                <label class="form-label">Payment Date</label>
-                <input type="date" class="form-control" [(ngModel)]="addDate"/>
-              </div>
+            <div class="g2" style="margin-top:14px;">
               <div class="form-group">
                 <label class="form-label">Payment Method</label>
                 <select class="form-control" [(ngModel)]="addMethod" (ngModelChange)="onAddMethodChange($event)">
@@ -223,19 +234,19 @@ interface Payment {
                 }
               </div>
             </div>
-            <div style="display:flex;flex-direction:column;gap:12px;margin-top:12px;">
-              <!-- Line 1: Total Charge Amount -->
-              <div class="form-group">
-                <label class="form-label">Total Charge Amount ($)</label>
-                <input type="text" class="form-control" [value]="selectedBalance().toFixed(2)" readonly
-                       style="background:var(--stone);color:var(--ink);font-weight:600;"/>
+            <div class="pay-ledger" style="margin-top:12px;">
+              <!-- Row 1: Total Charges -->
+              <div class="pay-ledger-row">
+                <div class="pay-lbl">Total Charges</div>
+                <div class="pay-ctrl"></div>
+                <div class="pay-amt"><span class="pay-amt-val">{{ selectedBalance() | currency }}</span></div>
               </div>
 
-              <!-- Line 2: Discount Option -->
-              <div style="padding:12px;background:var(--stone);border-radius:var(--radius);border:1px solid var(--stone-mid);display:flex;flex-direction:column;gap:10px;">
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Discount</label>
-                  <select class="form-control" [(ngModel)]="addDiscountCodeId" (ngModelChange)="onAddDiscountCodeChange($event)">
+              <!-- Row 2: Discount Code, Discount %, Discount Amount -->
+              <div class="pay-ledger-row">
+                <div class="pay-lbl">Discount</div>
+                <div class="pay-ctrl" style="display:flex;align-items:center;gap:8px;">
+                  <select class="form-control" [(ngModel)]="addDiscountCodeId" (ngModelChange)="onAddDiscountCodeChange($event)" style="flex:1;min-width:0;height:34px;padding:4px 8px;font-size:12px;">
                     <option [ngValue]="null">— No Discount —</option>
                     @for (dc of discountCodes(); track dc.id) {
                       <option [ngValue]="dc.id">
@@ -244,39 +255,62 @@ interface Payment {
                       </option>
                     }
                   </select>
-                </div>
-                @if (addDiscountType !== 'NONE') {
-                  <div class="g2" style="align-items:end;">
-                    <div class="form-group" style="margin:0;">
-                      <label class="form-label">
-                        {{ addDiscountType === 'FLAT' ? 'Discount Amount ($)' : 'Discount Percentage (%)' }}
-                      </label>
+                  @if (addDiscountType !== 'NONE') {
+                    <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
                       <input type="number" class="form-control" [(ngModel)]="addDiscountValue"
                              (ngModelChange)="onAddDiscountValueChange()" step="0.01" min="0"
-                             [max]="addDiscountType === 'PCT' ? 100 : null"/>
+                             [max]="addDiscountType === 'PCT' ? 100 : null"
+                             style="width:80px;height:34px;padding:4px 8px;font-size:12px;text-align:right;font-variant-numeric:tabular-nums;"/>
+                      <span style="font-size:12px;font-weight:700;color:var(--ink-mid);">{{ addDiscountType === 'FLAT' ? '$' : '%' }}</span>
                     </div>
-                    <div style="font-size:12px;color:var(--jade);padding-bottom:8px;">
-                      <div>Applied: <strong>−{{ addDiscountApplied() | currency }}</strong></div>
-                      <div>Final Due: <strong>{{ addFinalDue() | currency }}</strong></div>
-                    </div>
-                  </div>
-                }
+                  }
+                </div>
+                <div class="pay-amt" [style.color]="addDiscountApplied() > 0 ? 'var(--jade)' : 'var(--ink)'">
+                  <span class="pay-amt-val">{{ addDiscountApplied() > 0 ? '−' : '' }}{{ addDiscountApplied() | currency }}</span>
+                </div>
               </div>
 
-              <!-- Line 3: Paid Amount -->
-              <div class="g2">
-                <div class="form-group">
-                  <label class="form-label">Paid Amount ($)</label>
-                  <input type="number" class="form-control" [(ngModel)]="addAmount"
+              <!-- Row 3: Tips (if ADD_TIPS enabled) -->
+              @if (addTipsEnabled()) {
+                <div class="pay-ledger-row">
+                  <div class="pay-lbl">Tips ($)</div>
+                  <div class="pay-ctrl" style="font-size:12px;color:var(--ink-light);">Excluded from service discount</div>
+                  <div class="pay-amt">
+                    <input type="text" inputmode="decimal" class="form-control pay-amt-input"
+                           [(ngModel)]="addTipText"
+                           (ngModelChange)="onAddTipChange()"
+                           (blur)="normalizeAddTipInput()"
+                           (focus)="selectAllOnFocus($event)"
+                           placeholder="0.00"/>
+                  </div>
+                </div>
+              }
+
+              <!-- Row 4: Paid -->
+              <div class="pay-ledger-row">
+                <div class="pay-lbl">Paid ($)</div>
+                <div class="pay-ctrl" style="font-size:12px;color:var(--ink-light);">
+                  @if (addTipsEnabled()) {
+                    Service: <strong>{{ addServicePaid() | currency }}</strong>
+                    · Tips: <strong style="color:var(--jade);">{{ parsedAddTip() | currency }}</strong>
+                  }
+                  @if (addMethod === 'CASH' && changeDueDisplay()) {
+                    <span style="margin-left:10px;">Change Due: <strong style="color:var(--jade);">{{ changeDueDisplay() }}</strong></span>
+                  }
+                </div>
+                <div class="pay-amt">
+                  <input type="number" class="form-control pay-amt-input" [(ngModel)]="addAmount"
                          step="0.01" min="0" (input)="onAmountInput()"/>
                 </div>
-                @if (addMethod === 'CASH') {
-                  <div class="form-group">
-                    <label class="form-label">Change Due (Cash)</label>
-                    <input class="form-control" [value]="changeDueDisplay()"
-                           readonly style="background:var(--stone);font-weight:700;color:var(--jade);"/>
-                  </div>
-                }
+              </div>
+
+              <!-- Row 5: Total Outstanding -->
+              <div class="pay-ledger-row pay-ledger-total">
+                <div class="pay-lbl">Total Outstanding</div>
+                <div class="pay-ctrl"></div>
+                <div class="pay-amt" [style.color]="addRemainingOutstanding() > 0 ? 'var(--danger)' : 'var(--jade)'">
+                  <span class="pay-amt-val">{{ addRemainingOutstanding() | currency }}</span>
+                </div>
               </div>
             </div>
             <div class="form-group" style="margin-top:10px;">
@@ -523,6 +557,12 @@ interface Payment {
                       <td style="text-align:right;color:var(--jade);">−{{ receiptPayment()!.discountAmount | currency }}</td>
                     </tr>
                   }
+                  @if ((receiptPayment()!.tipAmount ?? 0) > 0) {
+                    <tr>
+                      <td><strong>Tips:</strong></td>
+                      <td style="text-align:right;">{{ receiptPayment()!.tipAmount | currency }}</td>
+                    </tr>
+                  }
                 </table>
                 <hr style="border:1px solid var(--stone-mid);"/>
                 <div style="display:flex;justify-content:space-between;font-weight:700;font-size:18px;color:var(--jade);padding:12px 0;">
@@ -563,49 +603,62 @@ interface Payment {
     .ac-item:hover { background:var(--jade-mist); }
     .ac-sub { font-size:11px;color:var(--ink-light);margin-left:8px; }
     .error-alert { padding:10px 16px;border-radius:var(--radius);font-size:13px;background:#fde8e6;border:1px solid #f5c6c3;color:#9a1f17; }
+    .pay-ledger { background:#fff;border:1px solid var(--stone-mid);border-radius:var(--radius);overflow:hidden; }
+    .pay-ledger-row { display:grid;grid-template-columns:145px 1fr 140px;gap:12px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--stone); }
+    .pay-ledger-row:last-child { border-bottom:none; }
+    .pay-ledger-total { background:var(--stone);font-weight:700; }
+    .pay-lbl { font-size:12px;font-weight:600;color:var(--ink); }
+    .pay-ctrl { min-width:0; }
+    .pay-amt { text-align:right;font-size:13px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums; }
+    .pay-amt-val { display:block;padding-right:9px;text-align:right; }
+    .pay-amt-input { text-align:right;font-variant-numeric:tabular-nums;width:100%;height:34px;padding:4px 8px;font-size:12px;font-weight:600;box-sizing:border-box;-moz-appearance:textfield; }
+    .pay-amt-input::-webkit-inner-spin-button,
+    .pay-amt-input::-webkit-outer-spin-button { -webkit-appearance:none;margin:0; }
     .screen-footer { margin-top:14px;padding:12px 16px;background:#fff;border-radius:var(--radius-lg);border:1px solid var(--stone-mid);display:flex;justify-content:flex-end;align-items:center;gap:10px; }
   `]
 })
 export class PaymentFormComponent implements OnInit, OnDestroy {
-  payments      = signal<Payment[]>([]);
-  allInvoices   = signal<Invoice[]>([]);
-  allResources  = signal<Resource[]>([]);
-  allLocations  = signal<Location[]>([]);
-  allUsers      = signal<User[]>([]);
+  payments = signal<Payment[]>([]);
+  allInvoices = signal<Invoice[]>([]);
+  allResources = signal<Resource[]>([]);
+  allLocations = signal<Location[]>([]);
+  allUsers = signal<User[]>([]);
   discountCodes = signal<DiscountCode[]>([]);
-  search        = "";
-  methodFilter  = "";
-  staffSearch   = "";
-  locFilter     = "";
-  dateFrom      = "";
-  dateTo        = "";
+  search = "";
+  methodFilter = "";
+  staffSearch = "";
+  locFilter = "";
+  dateFrom = "";
+  dateTo = "";
   showStaffDrop = signal(false);
 
   // Add payment modal
-  showAdd         = signal(false);
-  addSaving       = signal(false);
-  addError        = signal("");
-  addCustSearch   = "";
-  addCustResults  = signal<Customer[]>([]);
+  showAdd = signal(false);
+  addSaving = signal(false);
+  addError = signal("");
+  addCustSearch = "";
+  addCustResults = signal<Customer[]>([]);
   showAddCustDrop = signal(false);
-  selectedCust    = signal<Customer | null>(null);
-  addDate         = localDateStr();
-  addMethod       = "CARD";
-  addRef          = "";
-  addAmount       = 0;
-  addNotes        = "";
+  selectedCust = signal<Customer | null>(null);
+  addDate = localDateStr();
+  addMethod = "CARD";
+  addRef = "";
+  addAmount = 0;
+  addTipText = "0.00";
+  addNotes = "";
+  addTipsEnabled = signal(false);
   addDiscountCodeId: number | null = null;
-  addDiscountCode   = "";
+  addDiscountCode = "";
   addDiscountType: "NONE" | "FLAT" | "PCT" = "NONE";
-  addDiscountValue  = 0;
+  addDiscountValue = 0;
 
   // Stripe Online & Terminal inside Add Payment
-  stripeStatus      = signal<any>(null);
+  stripeStatus = signal<any>(null);
   stripeOnlineReady = signal(false);
   stripeVerifiedRef = signal("");
-  terminalReaders   = signal<any[]>([]);
-  selectedReaderId  = "";
-  terminalWaiting   = signal(false);
+  terminalReaders = signal<any[]>([]);
+  selectedReaderId = "";
+  terminalWaiting = signal(false);
   terminalStatusMsg = signal("");
   private stripeClient: any = null;
   private stripeElements: any = null;
@@ -615,14 +668,14 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
   private stripeScriptEl?: HTMLScriptElement;
 
   // Invoice picker
-  showPicker    = signal(false);
-  pickerError   = signal("");
-  pickerSearch  = "";
-  pickerStatus  = "";
+  showPicker = signal(false);
+  pickerError = signal("");
+  pickerSearch = "";
+  pickerStatus = "";
   selectedInvIds = new Set<number>();
 
   // Receipt modal
-  showReceipt    = signal(false);
+  showReceipt = signal(false);
   receiptPayment = signal<Payment | null>(null);
 
   constructor(
@@ -630,7 +683,7 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
     private adminSvc: AdminService,
     private snack: MatSnackBar,
     private dialog: MatDialog
-  ) {}
+  ) { }
 
   openLogs(p?: Payment | null) {
     this.dialog.open(AuditLogsDialogComponent, {
@@ -638,15 +691,15 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
       maxHeight: "82vh",
       data: p
         ? {
-            entityType: "PAYMENT",
-            entityId: p.id,
-            title: `Payment Audit Log — ${p.paymentNumber}`,
-          }
+          entityType: "PAYMENT",
+          entityId: p.id,
+          title: `Payment Audit Log — ${p.paymentNumber}`,
+        }
         : {
-            entityType: "PAYMENT",
-            allowAllForType: true,
-            title: "Payments Audit Log",
-          },
+          entityType: "PAYMENT",
+          allowAllForType: true,
+          title: "Payments Audit Log",
+        },
     });
   }
 
@@ -661,14 +714,15 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
       error: () => this.discountCodes.set([])
     });
     this.loadStripeStatus();
+    this.loadTenantFeatures();
   }
 
   loadPayments() {
     const params: Record<string, string> = {};
     if (this.dateFrom) params["from"] = this.dateFrom;
-    if (this.dateTo)   params["to"]   = this.dateTo;
+    if (this.dateTo) params["to"] = this.dateTo;
     this.billSvc.getPayments(params).subscribe({
-      next: p  => this.payments.set(p as Payment[]),
+      next: p => this.payments.set(p as Payment[]),
       error: () => this.payments.set([])
     });
   }
@@ -677,11 +731,11 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
     return this.payments().filter(p => {
       const q = this.search.toLowerCase();
       const matchQ = !q || p.customerFullName.toLowerCase().includes(q) ||
-                     p.paymentNumber.toLowerCase().includes(q) ||
-                     (p.reference ?? "").toLowerCase().includes(q);
+        p.paymentNumber.toLowerCase().includes(q) ||
+        (p.reference ?? "").toLowerCase().includes(q);
       const matchM = !this.methodFilter || p.method === this.methodFilter;
       const matchF = !this.dateFrom || p.paymentDate >= this.dateFrom;
-      const matchT = !this.dateTo   || p.paymentDate <= this.dateTo;
+      const matchT = !this.dateTo || p.paymentDate <= this.dateTo;
       const staffQ = this.staffSearch.toLowerCase();
       const matchS = !staffQ || (p.postedBy ?? "").toLowerCase().includes(staffQ);
       return matchQ && matchM && matchF && matchT && matchS;
@@ -705,7 +759,7 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
   }
 
   onStaffSearch() { this.showStaffDrop.set(true); }
-  onStaffBlur()   { setTimeout(() => this.showStaffDrop.set(false), 200); }
+  onStaffBlur() { setTimeout(() => this.showStaffDrop.set(false), 200); }
   selectStaff(name: string) { this.staffSearch = name; this.showStaffDrop.set(false); }
 
   methodClass(m: string): string { return `method-pill pill-${m}`; }
@@ -728,8 +782,8 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
   }
 
   changeDueDisplay(): string {
-    const paid  = this.addAmount || 0;
-    const total = this.addFinalDue();
+    const paid = this.addAmount || 0;
+    const total = Number((this.addFinalDue() + this.parsedAddTip()).toFixed(2));
     const change = Math.max(0, paid - total);
     return change > 0 ? change.toLocaleString("en-US", { style: "currency", currency: "USD" }) : "";
   }
@@ -737,7 +791,7 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
   onAmountInput() { /* triggers change-due recompute via binding */ }
 
   statusClass(status: string): string {
-    const m: Record<string,string> = {
+    const m: Record<string, string> = {
       PAID: "badge-success", PARTIAL: "badge-warning",
       ISSUED: "badge-info", DRAFT: "badge-neutral", VOID: "badge-danger"
     };
@@ -747,7 +801,7 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
   // ── Customer autocomplete ─────────────────────────────────────
   onAddCustSearch() {
     this.adminSvc.searchCustomers(this.addCustSearch)
-        .subscribe(c => this.addCustResults.set(c));
+      .subscribe(c => this.addCustResults.set(c));
     this.showAddCustDrop.set(true);
   }
   onAddCustBlur() { setTimeout(() => this.showAddCustDrop.set(false), 200); }
@@ -774,7 +828,7 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
       const q = this.pickerSearch.toLowerCase();
       const matchC = !custId || inv.customerId === custId || q.length > 0;
       const matchQ = !q || inv.invoiceNumber.toLowerCase().includes(q) ||
-                     inv.customerFullName.toLowerCase().includes(q);
+        inv.customerFullName.toLowerCase().includes(q);
       const matchS = !this.pickerStatus || inv.status === this.pickerStatus;
       return matchC && matchQ && matchS;
     });
@@ -829,26 +883,29 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
     }
 
     this.pickerError.set("");
-    this.addAmount = this.addFinalDue();
+    this.lastAddTip = this.parsedAddTip();
+    this.addAmount = Number((this.addFinalDue() + this.lastAddTip).toFixed(2));
     this.showPicker.set(false);
   }
 
   onAddDiscountCodeChange(codeId: number | null) {
     if (codeId == null) {
       this.addDiscountCodeId = null;
-      this.addDiscountCode   = "";
-      this.addDiscountType   = "NONE";
-      this.addDiscountValue  = 0;
-      this.addAmount = this.addFinalDue();
+      this.addDiscountCode = "";
+      this.addDiscountType = "NONE";
+      this.addDiscountValue = 0;
+      this.lastAddTip = this.parsedAddTip();
+      this.addAmount = Number((this.addFinalDue() + this.lastAddTip).toFixed(2));
       return;
     }
     const dc = this.discountCodes().find(d => d.id === codeId);
     if (dc) {
       this.addDiscountCodeId = dc.id;
-      this.addDiscountCode   = dc.code;
-      this.addDiscountType   = dc.discountType;
-      this.addDiscountValue  = Number(dc.discountValue ?? 0);
-      this.addAmount = this.addFinalDue();
+      this.addDiscountCode = dc.code;
+      this.addDiscountType = dc.discountType;
+      this.addDiscountValue = Number(dc.discountValue ?? 0);
+      this.lastAddTip = this.parsedAddTip();
+      this.addAmount = Number((this.addFinalDue() + this.lastAddTip).toFixed(2));
     }
   }
 
@@ -859,7 +916,8 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
     if (this.addDiscountValue < 0 || Number.isNaN(this.addDiscountValue)) {
       this.addDiscountValue = 0;
     }
-    this.addAmount = this.addFinalDue();
+    this.lastAddTip = this.parsedAddTip();
+    this.addAmount = Number((this.addFinalDue() + this.lastAddTip).toFixed(2));
   }
 
   addDiscountApplied(): number {
@@ -898,19 +956,75 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
     this.selectedCust.set(null);
     this.addCustSearch = "";
     this.selectedInvIds.clear();
-    this.addDate   = localDateStr();
+    this.addDate = localDateStr();
     this.addMethod = "CARD";
-    this.addRef    = "";
+    this.addRef = "";
     this.addAmount = 0;
-    this.addNotes  = "";
+    this.addTipText = "0.00";
+    this.lastAddTip = 0;
+    this.addNotes = "";
     this.addDiscountCodeId = null;
-    this.addDiscountCode   = "";
-    this.addDiscountType   = "NONE";
-    this.addDiscountValue  = 0;
+    this.addDiscountCode = "";
+    this.addDiscountType = "NONE";
+    this.addDiscountValue = 0;
     this.addError.set("");
     this.billSvc.getInvoices().subscribe(inv => this.allInvoices.set(inv));
     this.loadStripeStatus();
+    this.loadTenantFeatures();
     this.showAdd.set(true);
+  }
+
+  private loadTenantFeatures() {
+    this.billSvc.getTenantFeatures().subscribe({
+      next: res => this.addTipsEnabled.set(res?.features?.["ADD_TIPS"] === true),
+      error: () => this.addTipsEnabled.set(false),
+    });
+  }
+
+  showTipsColumn(): boolean {
+    return this.addTipsEnabled() || this.payments().some(p => (p.tipAmount ?? 0) > 0);
+  }
+
+  parsedAddTip(): number {
+    if (!this.addTipsEnabled()) return 0;
+    const raw = Number(String(this.addTipText ?? "").replace(/[^0-9.-]/g, ""));
+    if (!Number.isFinite(raw) || raw <= 0) return 0;
+    return Number(raw.toFixed(2));
+  }
+
+  private lastAddTip = 0;
+
+  onAddTipChange() {
+    const newTip = this.parsedAddTip();
+    const delta = Number((newTip - this.lastAddTip).toFixed(2));
+    if (Math.abs(delta) >= 0.001) {
+      const base = Math.max(0, Number(this.addAmount) || 0);
+      this.addAmount = Number(Math.max(newTip, base + delta).toFixed(2));
+      this.lastAddTip = newTip;
+    }
+  }
+
+  normalizeAddTipInput() {
+    this.onAddTipChange();
+    this.addTipText = this.parsedAddTip().toFixed(2);
+  }
+
+  selectAllOnFocus(event: Event) {
+    const input = event.target as HTMLInputElement | null;
+    if (input) setTimeout(() => input.select(), 0);
+  }
+
+  addServicePaid(): number {
+    const total = Math.max(0, Number(this.addAmount) || 0);
+    return Number(Math.max(0, total - this.parsedAddTip()).toFixed(2));
+  }
+
+  addTotalAmount(): number {
+    return Number(Math.max(0, Number(this.addAmount) || 0).toFixed(2));
+  }
+
+  addRemainingOutstanding(): number {
+    return Number(Math.max(0, this.addFinalDue() + this.parsedAddTip()).toFixed(2));
   }
 
   private loadStripeStatus() {
@@ -975,23 +1089,29 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
     if (!this.selectedCust()?.id) { this.addError.set("Select a customer."); return null; }
     if (this.selectedInvIds.size === 0) { this.addError.set("Select at least one invoice to link."); return null; }
     if (!this.isStripeReady()) { this.addError.set("Enable and authenticate Stripe under Settings → Payment Settings first."); return null; }
-    const paid = Number(this.addAmount ?? 0);
-    if (!Number.isFinite(paid) || paid <= 0) {
+    const total = Number((Number(this.addAmount ?? 0)).toFixed(2));
+    const tip = this.parsedAddTip();
+    if (!Number.isFinite(total) || total <= 0) {
       this.addError.set("Stripe payment amount must be greater than $0.00.");
       return null;
     }
-    return paid;
+    if (tip > 0 && total < tip) {
+      this.addError.set(`Paid amount ($${total.toFixed(2)}) cannot be less than Tips ($${tip.toFixed(2)}).`);
+      return null;
+    }
+    return total;
   }
 
-  private buildStripeIntentPayload(paid: number, readerId?: string) {
+  private buildStripeIntentPayload(paidTotal: number, readerId?: string) {
     return {
-      invoiceIds:     Array.from(this.selectedInvIds),
-      amount:         paid,
+      invoiceIds: Array.from(this.selectedInvIds),
+      amount: paidTotal,
+      tipAmount: this.parsedAddTip(),
       readerId,
       discountCodeId: this.addDiscountCodeId,
-      discountCode:   this.addDiscountCode || null,
-      discountType:   this.addDiscountType,
-      discountValue:  this.addDiscountType === "NONE" ? 0 : Number(this.addDiscountValue || 0),
+      discountCode: this.addDiscountCode || null,
+      discountType: this.addDiscountType,
+      discountValue: this.addDiscountType === "NONE" ? 0 : Number(this.addDiscountValue || 0),
     };
   }
 
@@ -1139,7 +1259,7 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
     this.stripeIntentId = "";
     this.stripeClient = null;
     this.stripeElements = null;
-    try { this.stripePaymentEl?.unmount(); } catch {}
+    try { this.stripePaymentEl?.unmount(); } catch { }
     this.stripePaymentEl = null;
   }
 
@@ -1168,27 +1288,32 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
     if (this.selectedInvIds.size === 0) {
       this.addError.set("Select at least one invoice to link."); return;
     }
-    const paid = Number(this.addAmount ?? 0);
+    const total = Number((Number(this.addAmount ?? 0)).toFixed(2));
+    const tip = this.parsedAddTip();
     const hasDiscount = this.addDiscountType !== "NONE" && this.addDiscountApplied() > 0;
-    if (paid < 0 || Number.isNaN(paid) || (paid === 0 && !hasDiscount)) {
+    if (total < 0 || Number.isNaN(total) || (total === 0 && !hasDiscount)) {
       this.addError.set("Enter a valid amount."); return;
+    }
+    if (tip > 0 && total < tip) {
+      this.addError.set(`Paid amount ($${total.toFixed(2)}) cannot be less than Tips ($${tip.toFixed(2)}).`); return;
     }
 
     this.addSaving.set(true);
     this.addError.set("");
 
     this.billSvc.postPayment({
-      customerId:     this.selectedCust()!.id,
-      invoiceIds:     Array.from(this.selectedInvIds),
-      amount:         paid,
-      method:         this.addMethod,
-      reference:      this.addRef,
-      paymentDate:    this.addDate,
+      customerId: this.selectedCust()!.id,
+      invoiceIds: Array.from(this.selectedInvIds),
+      amount: total,
+      tipAmount: tip,
+      method: this.addMethod,
+      reference: this.addRef,
+      paymentDate: this.addDate,
       discountCodeId: this.addDiscountCodeId,
-      discountCode:   this.addDiscountCode || null,
-      discountType:   this.addDiscountType,
-      discountValue:  this.addDiscountType === "NONE" ? 0 : Number(this.addDiscountValue || 0),
-      notes:          this.addNotes,
+      discountCode: this.addDiscountCode || null,
+      discountType: this.addDiscountType,
+      discountValue: this.addDiscountType === "NONE" ? 0 : Number(this.addDiscountValue || 0),
+      notes: this.addNotes,
     }).subscribe({
       next: () => {
         this.addSaving.set(false);
@@ -1214,8 +1339,7 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
     const p = this.receiptPayment();
     if (!p) return;
     const fmt = (v: number) => Number(v || 0).toLocaleString("en-US", { style: "currency", currency: "USD" });
-    const w = window.open("", "_blank")!;
-    w.document.write(`<!DOCTYPE html><html><head><title>Receipt ${p.paymentNumber}</title></head>
+    printHtmlDocument(`<!DOCTYPE html><html><head><title>Receipt ${p.paymentNumber}</title></head>
       <body style="font-family:Georgia,serif;padding:30px;max-width:480px;margin:0 auto;color:#1f2937;">
         <div style="text-align:center;margin-bottom:14px;">
           <h2 style="color:#1a4a3a;margin:0;">${p.locationName || "Your Own CRM"}</h2>
@@ -1232,6 +1356,7 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
           ${p.invoiceNumbers?.length ? `<tr><td style="padding:3px 0;"><b>Invoice(s):</b></td><td style="text-align:right;">${p.invoiceNumbers.join(", ")}</td></tr>` : ""}
           ${p.chargeAmount != null ? `<tr><td style="padding:3px 0;"><b>Total Charge:</b></td><td style="text-align:right;">${fmt(p.chargeAmount)}</td></tr>` : ""}
           ${p.discountAmount && p.discountAmount > 0 ? `<tr><td style="padding:3px 0;"><b>Discount${p.discountCode ? ` (${p.discountCode})` : ""}:</b></td><td style="text-align:right;color:#1a4a3a;">−${fmt(p.discountAmount)}</td></tr>` : ""}
+          ${(p.tipAmount ?? 0) > 0 ? `<tr><td style="padding:3px 0;"><b>Tips:</b></td><td style="text-align:right;">${fmt(p.tipAmount!)}</td></tr>` : ""}
         </table>
         <hr style="border:1px solid #e8dfd6;"/>
         <div style="display:flex;justify-content:space-between;font-size:18px;font-weight:700;color:#1a4a3a;padding:12px 0;">
@@ -1239,8 +1364,6 @@ export class PaymentFormComponent implements OnInit, OnDestroy {
           <span>${fmt(p.amount)}</span>
         </div>
         <p style="text-align:center;font-size:11px;color:#7a7a7a;margin-top:12px;">Thank you for your visit.</p>
-        <script>window.onload=()=>window.print();</script>
       </body></html>`);
-    w.document.close();
   }
 }

@@ -28,6 +28,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -405,5 +406,145 @@ class TenantIsolationControllerTest {
         when(discountCodeRepo.existsByIdAndTenantId(65L, TENANT_A)).thenReturn(true);
         auditLogController.listForEntity(TOKEN_A, "DISCOUNT_CODE", 65L);
         verify(auditLogService).getLogsForEntity(TENANT_A, "DISCOUNT_CODE", 65L);
+    }
+
+    @Test
+    void subdomainContextAndLogin_enforceTenantSubdomainMatch() {
+        var resolver = new com.yourowncrm.security.TenantSubdomainResolver("busaalcsm.com");
+        var subPublic = new PublicController(tenantRepo, userRepo, passwordEncoder, rateLimiter, roleSeeder, resolver);
+
+        Tenant serenity = new Tenant();
+        serenity.setId(TENANT_A);
+        serenity.setName("Serenity Spa");
+        serenity.setSlug("serenity");
+        when(tenantRepo.findBySlug("serenity")).thenReturn(Optional.of(serenity));
+
+        MockHttpServletRequest req = new MockHttpServletRequest();
+        req.addHeader("X-Forwarded-Host", "serenity.busaalcsm.com");
+
+        Map<String, Object> ctx = subPublic.getTenantContext(null, req);
+        assertEquals(true, ctx.get("subdomainDetected"));
+        assertEquals("serenity", ctx.get("slug"));
+        assertEquals(true, ctx.get("found"));
+        assertEquals("Serenity Spa", ctx.get("practiceName"));
+
+        com.yourowncrm.service.UserService userSvc = mock(com.yourowncrm.service.UserService.class);
+        var authCtrl = new AuthController(
+                userSvc,
+                jwtProvider,
+                mock(com.yourowncrm.repository.RevokedTokenRepository.class),
+                mock(com.yourowncrm.repository.UserSessionRepository.class),
+                resolver);
+
+        com.yourowncrm.dto.request.LoginRequest wrongTenant = new com.yourowncrm.dto.request.LoginRequest();
+        wrongTenant.setTenantSlug("other-spa");
+        wrongTenant.setUsername("admin");
+        wrongTenant.setPassword("pass");
+        assertThrows(com.yourowncrm.exception.BusinessException.class, () -> authCtrl.login(wrongTenant, req));
+
+        com.yourowncrm.dto.request.LoginRequest matchingTenant = new com.yourowncrm.dto.request.LoginRequest();
+        matchingTenant.setTenantSlug("");
+        matchingTenant.setUsername("admin");
+        matchingTenant.setPassword("pass");
+        authCtrl.login(matchingTenant, req);
+        assertEquals("serenity", matchingTenant.getTenantSlug());
+        verify(userSvc).login(matchingTenant);
+    }
+
+    @Test
+    void customerController_enforcesEmailAndSettingsOptInForEmailReminders() {
+        var custCtrl = new CustomerController(customerRepo, pictureRepo, jwtProvider, auditLogService, tenantEmailSettingsService);
+
+        when(tenantEmailSettingsService.isEnabled(TENANT_A)).thenReturn(false);
+        assertEquals(false, custCtrl.getReminderSettings(TOKEN_A).get("emailEnabled"));
+
+        CustomerUpdateRequest req = new CustomerUpdateRequest();
+        req.setFirstName("Jane");
+        req.setLastName("Doe");
+        req.setPhone("555-0100");
+        req.setOptInEmail(true);
+        req.setEmail("jane@example.com");
+        assertThrows(BusinessException.class, () -> custCtrl.create(TOKEN_A, req));
+
+        when(tenantEmailSettingsService.isEnabled(TENANT_A)).thenReturn(true);
+        assertEquals(true, custCtrl.getReminderSettings(TOKEN_A).get("emailEnabled"));
+        req.setEmail("   ");
+        assertThrows(BusinessException.class, () -> custCtrl.create(TOKEN_A, req));
+
+        req.setEmail("jane@example.com");
+        when(customerRepo.save(any(Customer.class))).thenAnswer(inv -> {
+            Customer c = inv.getArgument(0);
+            c.setId(88L);
+            return c;
+        });
+        assertEquals(201, custCtrl.create(TOKEN_A, req).getStatusCode().value());
+    }
+
+    @Test
+    void roleController_backfillsDefaultRolesWhenEmptyAndTrimsNewRoleNames() {
+        RoleRepository roleRepo = mock(RoleRepository.class);
+        RoleController roleCtrl = new RoleController(roleRepo, jwtProvider, roleSeeder);
+
+        Role seededAdmin = new Role();
+        org.springframework.test.util.ReflectionTestUtils.setField(seededAdmin, "id", 1L);
+        seededAdmin.setTenantId(TENANT_A);
+        seededAdmin.setName("SUPER_ADMIN");
+        seededAdmin.setSystemRole(true);
+        seededAdmin.setPermissions(Set.of(Permission.SUBSCRIPTION_MANAGE.name()));
+
+        when(roleRepo.findByTenantIdOrderBySystemRoleDescNameAsc(TENANT_A))
+                .thenReturn(List.of())
+                .thenReturn(List.of(seededAdmin));
+        when(roleRepo.countUsersWithRole(TENANT_A, "SUPER_ADMIN")).thenReturn(1L);
+
+        List<RoleController.RoleResponse> listed = roleCtrl.list(TOKEN_A);
+        verify(roleSeeder).seedDefaultRolesFor(TENANT_A);
+        assertEquals(1, listed.size());
+        assertEquals("SUPER_ADMIN", listed.get(0).name);
+
+        RoleController.RoleRequest createReq = new RoleController.RoleRequest();
+        createReq.setName("  Front Desk  ");
+        createReq.setDescription("  Check-in desk  ");
+        when(roleRepo.existsByTenantIdAndName(TENANT_A, "Front Desk")).thenReturn(false);
+        when(roleRepo.save(any(Role.class))).thenAnswer(inv -> {
+            Role r = inv.getArgument(0);
+            org.springframework.test.util.ReflectionTestUtils.setField(r, "id", 2L);
+            return r;
+        });
+
+        RoleController.RoleResponse created = roleCtrl.create(TOKEN_A, createReq);
+        assertEquals("Front Desk", created.name);
+        assertEquals("Check-in desk", created.description);
+    }
+
+    @Test
+    void settingsController_readsAndUpdatesTenancyFeaturesScopedToTenant() {
+        TenantFeatureRepository featureRepo = mock(TenantFeatureRepository.class);
+        var featureService = new com.yourowncrm.service.impl.TenantFeatureService(featureRepo, auditLogService);
+        var settingsCtrl = new SettingsController(tenantRepo, jwtProvider, featureService);
+
+        when(featureRepo.findAllByTenantId(TENANT_A)).thenReturn(List.of());
+        Map<String, Object> initial = settingsCtrl.getFeatures(TOKEN_A);
+        @SuppressWarnings("unchecked")
+        Map<String, Boolean> initialMap = (Map<String, Boolean>) initial.get("features");
+        assertEquals(false, initialMap.get("ADD_TIPS"));
+
+        when(featureRepo.findByTenantIdAndFeatureKey(TENANT_A, "ADD_TIPS")).thenReturn(Optional.empty());
+        when(featureRepo.save(any(TenantFeature.class))).thenAnswer(inv -> {
+            TenantFeature f = inv.getArgument(0);
+            org.springframework.test.util.ReflectionTestUtils.setField(f, "id", 15L);
+            return f;
+        });
+        TenantFeature enabledRow = new TenantFeature();
+        enabledRow.setTenantId(TENANT_A);
+        enabledRow.setFeatureKey("ADD_TIPS");
+        enabledRow.setEnabled(true);
+        when(featureRepo.findAllByTenantId(TENANT_A)).thenReturn(List.of(enabledRow));
+
+        Map<String, Object> updated = settingsCtrl.updateFeature(TOKEN_A, "ADD_TIPS", Map.of("enabled", true));
+        @SuppressWarnings("unchecked")
+        Map<String, Boolean> updatedMap = (Map<String, Boolean>) updated.get("features");
+        assertEquals(true, updatedMap.get("ADD_TIPS"));
+        verify(auditLogService).record(eq(TENANT_A), eq("UPDATED"), eq("TENANT_FEATURE"), eq(15L), eq(42L), anyMap(), anyMap());
     }
 }

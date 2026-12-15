@@ -98,6 +98,7 @@ public class InvoiceResponse {
         private BigDecimal quantity;
         private BigDecimal unitPrice;
         private BigDecimal totalPrice;
+        private boolean tip;
         public LineItemResponse() {}
         public Long getId() { return id; }
         public void setId(Long v) { this.id=v; }
@@ -111,6 +112,8 @@ public class InvoiceResponse {
         public void setUnitPrice(BigDecimal v) { this.unitPrice=v; }
         public BigDecimal getTotalPrice() { return totalPrice; }
         public void setTotalPrice(BigDecimal v) { this.totalPrice=v; }
+        public boolean isTip() { return tip; }
+        public void setTip(boolean v) { this.tip=v; }
         public static Builder builder() { return new Builder(); }
         public static class Builder {
             private final LineItemResponse li = new LineItemResponse();
@@ -120,6 +123,7 @@ public class InvoiceResponse {
             public Builder quantity(BigDecimal v)  { li.quantity=v; return this; }
             public Builder unitPrice(BigDecimal v) { li.unitPrice=v; return this; }
             public Builder totalPrice(BigDecimal v){ li.totalPrice=v; return this; }
+            public Builder tip(boolean v)          { li.tip=v; return this; }
             public LineItemResponse build() { return li; }
         }
     }

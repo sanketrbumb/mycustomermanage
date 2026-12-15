@@ -14,6 +14,7 @@ public class InvoiceLineItem {
     @Column(precision=8, scale=2) private BigDecimal quantity = BigDecimal.ONE;
     @Column(name="unit_price", precision=10, scale=2) private BigDecimal unitPrice = BigDecimal.ZERO;
     @Column(name="sort_order") private short sortOrder = 0;
+    @Column(name="is_tip", nullable=false) private boolean tip = false;
 
     public InvoiceLineItem() {}
     public Long getId() { return id; }
@@ -34,6 +35,8 @@ public class InvoiceLineItem {
     public void setUnitPrice(BigDecimal v) { this.unitPrice=v; }
     public short getSortOrder() { return sortOrder; }
     public void setSortOrder(short v) { this.sortOrder=v; }
+    public boolean isTip() { return tip; }
+    public void setTip(boolean v) { this.tip=v; }
     public BigDecimal getTotalPrice() { return unitPrice.multiply(quantity); }
 
     public static Builder builder() { return new Builder(); }

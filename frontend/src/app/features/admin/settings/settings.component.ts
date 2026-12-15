@@ -9,7 +9,7 @@ import { AuthService } from "../../../core/services/auth.service";
 import { NavLabelService } from "../../../core/services/nav-label.service";
 import { AdminService } from "../../../core/services/admin.service";
 import { BillingService } from "../../../core/services/billing.service";
-import { ExternalProvider, ReminderTemplate, SupportedLanguage, VisitStatus } from "../../../shared/models/admin.model";
+import { ChargeCode, ExternalProvider, ReminderTemplate, SupportedLanguage, VisitStatus } from "../../../shared/models/admin.model";
 
 /** All customisable nav routes with built-in defaults */
 const NAV_DEFAULTS = [
@@ -206,6 +206,39 @@ const NAV_DEFAULTS = [
               <button class="btn btn-primary" (click)="saveStripeSettings()" [disabled]="!stripeSettingsDirty() || savingStripeSettings()">
                 {{ savingStripeSettings() ? 'Saving…' : 'Save Payment Settings' }}
               </button>
+            </div>
+            <div style="margin-top:22px;border-top:1px solid var(--stone-mid);padding-top:20px;">
+              <h4 class="sect" style="margin:0 0 10px;">✨ Tenancy Features</h4>
+              <div style="padding:16px;background:var(--stone);border-radius:var(--radius);">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+                  <div>
+                    <div style="font-weight:600;font-size:14px;">Add Tips in Payment (<code>ADD_TIPS</code>)</div>
+                    <div style="font-size:12px;color:var(--ink-light);margin-top:4px;">Show a Tips field on payment screens, include tips in Stripe/manual payments and invoice totals, and exclude tips from service discounts.</div>
+                  </div>
+                  <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+                    <input type="checkbox" [ngModel]="addTipsDraft()" (ngModelChange)="setAddTipsDraft($event)"/>
+                    {{ addTipsDraft() ? 'Enabled' : 'Disabled' }}
+                  </label>
+                </div>
+                <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--stone-mid);display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+                  <div>
+                    <div style="font-weight:600;font-size:13px;">Charge Code for Tips</div>
+                    <div style="font-size:12px;color:var(--ink-light);margin-top:2px;">Charge code populated on the invoice Tips line item (falls back to <code>TIP</code> when unset).</div>
+                  </div>
+                  <select class="form-control" style="width:280px;max-width:100%;font-size:13px;"
+                          [ngModel]="tipChargeCodeIdDraft()" (ngModelChange)="setTipChargeCodeDraft($event)">
+                    <option [ngValue]="null">— Default (TIP) —</option>
+                    @for (cc of chargeCodes(); track cc.id) {
+                      <option [ngValue]="cc.id">{{ cc.code }} — {{ cc.description }}</option>
+                    }
+                  </select>
+                </div>
+              </div>
+              <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+                <button class="btn btn-primary" (click)="saveAddTipsFeature()" [disabled]="!addTipsDirty() || savingAddTips()">
+                  {{ savingAddTips() ? 'Saving…' : 'Save Feature Setting' }}
+                </button>
+              </div>
             </div>
             <div style="margin-top:22px;border-top:1px solid var(--stone-mid);padding-top:20px;">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
@@ -622,6 +655,13 @@ export class SettingsComponent implements OnInit {
   stripeEnabledDraft = signal(false);
   stripeSettingsDirty = signal(false);
   savingStripeSettings = signal(false);
+  addTipsEnabled = signal(false);
+  addTipsDraft = signal(false);
+  tipChargeCodeId = signal<number | null>(null);
+  tipChargeCodeIdDraft = signal<number | null>(null);
+  chargeCodes = signal<ChargeCode[]>([]);
+  addTipsDirty = signal(false);
+  savingAddTips = signal(false);
   connectingStripe = signal(false);
   loadingStripeStatus = signal(false);
   stripeConnected = signal(false);
@@ -849,6 +889,11 @@ export class SettingsComponent implements OnInit {
       next: rows => this.stripeActivity.set((rows || []).slice(0, 8).map((r: any) => `${r.createdAt ? new Date(r.createdAt).toLocaleString() : ''}: ${String(r.action || 'Stripe activity').replaceAll('_', ' ').toLowerCase()}`)),
       error: () => this.stripeActivity.set([])
     });
+    this.adminSvc.getChargeCodes(true).subscribe({
+      next: rows => this.chargeCodes.set(rows || []),
+      error: () => this.chargeCodes.set([])
+    });
+    this.loadTenantFeatureSettings();
     this.billingSvc.getStripeConnectStatus().subscribe({
       next: status => {
         const enabled = status?.enabled === true;
@@ -865,9 +910,69 @@ export class SettingsComponent implements OnInit {
     });
   }
 
+  private loadTenantFeatureSettings() {
+    this.billingSvc.getTenantFeatures().subscribe({
+      next: res => {
+        const tipOn = res?.features?.['ADD_TIPS'] === true;
+        const ccId = res?.tipChargeCodeId ?? null;
+        this.addTipsEnabled.set(tipOn);
+        this.addTipsDraft.set(tipOn);
+        this.tipChargeCodeId.set(ccId);
+        this.tipChargeCodeIdDraft.set(ccId);
+        this.addTipsDirty.set(false);
+      },
+      error: () => {
+        this.addTipsEnabled.set(false);
+        this.addTipsDraft.set(false);
+        this.tipChargeCodeId.set(null);
+        this.tipChargeCodeIdDraft.set(null);
+        this.addTipsDirty.set(false);
+      }
+    });
+  }
+
   setStripeEnabledDraft(enabled: boolean) {
     this.stripeEnabledDraft.set(enabled === true);
     this.stripeSettingsDirty.set(this.stripeEnabledDraft() !== this.stripeEnabled());
+  }
+
+  setAddTipsDraft(enabled: boolean) {
+    this.addTipsDraft.set(enabled === true);
+    this.updateAddTipsDirty();
+  }
+
+  setTipChargeCodeDraft(chargeCodeId: number | null) {
+    this.tipChargeCodeIdDraft.set(chargeCodeId ?? null);
+    this.updateAddTipsDirty();
+  }
+
+  private updateAddTipsDirty() {
+    this.addTipsDirty.set(
+      this.addTipsDraft() !== this.addTipsEnabled()
+      || this.tipChargeCodeIdDraft() !== this.tipChargeCodeId()
+    );
+  }
+
+  saveAddTipsFeature() {
+    if (!this.addTipsDirty() || this.savingAddTips()) return;
+    this.savingAddTips.set(true);
+    this.billingSvc.updateTenantFeature('ADD_TIPS', this.addTipsDraft(), this.tipChargeCodeIdDraft()).subscribe({
+      next: res => {
+        const enabled = res?.features?.['ADD_TIPS'] === true;
+        const ccId = res?.tipChargeCodeId ?? null;
+        this.addTipsEnabled.set(enabled);
+        this.addTipsDraft.set(enabled);
+        this.tipChargeCodeId.set(ccId);
+        this.tipChargeCodeIdDraft.set(ccId);
+        this.addTipsDirty.set(false);
+        this.savingAddTips.set(false);
+        this.snack.open(enabled ? 'Tip settings saved and enabled.' : 'Tip settings saved (disabled).', '×', { duration: 3500 });
+      },
+      error: err => {
+        this.savingAddTips.set(false);
+        this.snack.open(err.error?.message ?? 'Could not update tenant feature.', '×', { duration: 4500 });
+      }
+    });
   }
 
   saveStripeSettings() {
@@ -891,6 +996,7 @@ export class SettingsComponent implements OnInit {
 
   refreshStripeStatus() {
     this.loadingStripeStatus.set(true);
+    this.loadTenantFeatureSettings();
     this.billingSvc.getStripeConnectStatus().subscribe({
       next: status => {
         this.applyStripeStatus(status);

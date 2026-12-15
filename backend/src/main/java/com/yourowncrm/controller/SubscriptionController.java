@@ -4,6 +4,8 @@ import com.yourowncrm.exception.BusinessException;
 import com.yourowncrm.model.Tenant;
 import com.yourowncrm.repository.TenantRepository;
 import com.yourowncrm.security.JwtTokenProvider;
+import com.yourowncrm.security.TenantSubdomainResolver;
+import jakarta.servlet.http.HttpServletRequest;
 import com.yourowncrm.service.payment.GatewayFactory;
 import com.yourowncrm.service.payment.PaymentGatewayService;
 import org.slf4j.Logger;
@@ -37,9 +39,10 @@ public class SubscriptionController {
 
     private static final Logger log = LoggerFactory.getLogger(SubscriptionController.class);
 
-    private final GatewayFactory     gatewayFactory;
-    private final TenantRepository   tenantRepo;
-    private final JwtTokenProvider   jwt;
+    private final GatewayFactory          gatewayFactory;
+    private final TenantRepository        tenantRepo;
+    private final JwtTokenProvider        jwt;
+    private final TenantSubdomainResolver subdomainResolver;
 
     @Value("${app.frontend.url:http://localhost:4200}")
     private String frontendUrl;
@@ -47,10 +50,12 @@ public class SubscriptionController {
     @Autowired
     public SubscriptionController(GatewayFactory gatewayFactory,
                                   TenantRepository tenantRepo,
-                                  JwtTokenProvider jwt) {
-        this.gatewayFactory = gatewayFactory;
-        this.tenantRepo     = tenantRepo;
-        this.jwt            = jwt;
+                                  JwtTokenProvider jwt,
+                                  TenantSubdomainResolver subdomainResolver) {
+        this.gatewayFactory    = gatewayFactory;
+        this.tenantRepo        = tenantRepo;
+        this.jwt               = jwt;
+        this.subdomainResolver = subdomainResolver;
     }
 
     /**
@@ -64,7 +69,8 @@ public class SubscriptionController {
     @PostMapping("/checkout")
     public Map<String, Object> createCheckout(
             @RequestHeader("Authorization") String token,
-            @RequestBody CheckoutBody req) {
+            @RequestBody CheckoutBody req,
+            HttpServletRequest httpRequest) {
 
         UUID tenantId = jwt.getTenantId(token.substring(7));
         Tenant tenant = tenantRepo.findById(tenantId)
@@ -80,6 +86,8 @@ public class SubscriptionController {
         tenant.setVendorCustomerId(vendorCustomerId);
         tenantRepo.save(tenant);
 
+        String baseUrl = subdomainResolver.resolveTenantBaseUrl(tenant.getSlug(), httpRequest, frontendUrl);
+
         var session = gateway.createCheckoutSession(new PaymentGatewayService.CheckoutRequest(
             tenantId.toString(),
             vendorCustomerId,
@@ -87,8 +95,8 @@ public class SubscriptionController {
             "Subscription to " + req.planName(),
             null, // null = subscription pricing (amount comes from the plan)
             "usd",
-            frontendUrl + "/settings/billing?success=true",
-            frontendUrl + "/settings/billing?cancelled=true",
+            baseUrl + "/settings/billing?success=true",
+            baseUrl + "/settings/billing?cancelled=true",
             Map.of("tenantId", tenantId.toString(), "plan", req.planId())
         ));
 

@@ -19,11 +19,11 @@ public class Tenant {
     private String slug;
 
     // Original fields that DataSeeder uses
-    @Column(length = 50)
-    private String timezone;
+    @Column(nullable = false, length = 60)
+    private String timezone = "America/New_York";
 
-    @Column(name = "currency_code", length = 10)
-    private String currencyCode;
+    @Column(name = "currency_code", nullable = false, length = 3)
+    private String currencyCode = "USD";
 
     @Column(nullable = false)
     private boolean active = true;
@@ -146,4 +146,11 @@ public class Tenant {
 
     public int  getIdleTimeoutMinutes()      { return idleTimeoutMinutes; }
     public void setIdleTimeoutMinutes(int v) { this.idleTimeoutMinutes = v; }
+
+    // ── Configured Charge Code for Tips ──────────────────────────────────────
+    @Column(name = "tip_charge_code_id")
+    private Long tipChargeCodeId;
+
+    public Long getTipChargeCodeId()         { return tipChargeCodeId; }
+    public void setTipChargeCodeId(Long v)   { this.tipChargeCodeId = v; }
 }

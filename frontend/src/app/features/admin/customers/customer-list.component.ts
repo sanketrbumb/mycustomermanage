@@ -269,8 +269,9 @@ import { environment } from "../../../../environments/environment";
                                [class.fc-error]="form.get('phone')?.invalid && form.get('phone')?.touched"/>
                       </div>
                       <div class="form-group">
-                        <label class="form-label">Email</label>
-                        <input type="email" class="form-control" formControlName="email"/>
+                        <label class="form-label">Email @if (form.get('optInEmail')?.value) { <span style="color:var(--danger)">*</span> }</label>
+                        <input type="email" class="form-control" formControlName="email"
+                               [class.fc-error]="form.get('optInEmail')?.value && !((form.get('email')?.value ?? '').trim()) && form.get('email')?.touched"/>
                       </div>
                     </div>
 
@@ -279,18 +280,21 @@ import { environment } from "../../../../environments/environment";
                       <div style="font-size: 11px; font-weight: 700; color: #003d9b; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.05em;">
                         Appointment Reminders
                       </div>
-                      <div style="display: flex; gap: 16px; flex-wrap: wrap;">
-                        <label class="checkbox-label" style="display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer;">
+                      <div style="display: flex; gap: 16px; flex-wrap: wrap; align-items: center;">
+                        <label class="checkbox-label" [style.opacity]="emailRemindersEnabled() ? '1' : '0.6'"
+                               [style.cursor]="emailRemindersEnabled() ? 'pointer' : 'not-allowed'"
+                               style="display: flex; align-items: center; gap: 6px; font-size: 13px;">
                           <input type="checkbox" formControlName="optInEmail" />
                           <span>Opt in to Email Reminders</span>
                         </label>
-                        <label class="checkbox-label" style="display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer;">
-                          <input type="checkbox" formControlName="optInSms" />
-                          <span>Opt in to SMS Reminders</span>
-                        </label>
+                        @if (!emailRemindersEnabled()) {
+                          <span style="font-size: 11px; color: var(--ink-light);">
+                            (Enable Email Notifications under Settings → Email to activate)
+                          </span>
+                        }
                       </div>
 
-                      @if (form.get('optInEmail')?.value || form.get('optInSms')?.value) {
+                      @if (form.get('optInEmail')?.value) {
                         <div class="form-group" style="margin-top: 12px; width: 200px;">
                           <label class="form-label">Reminder Language</label>
                           <select class="form-control" formControlName="preferredLanguage">
@@ -588,6 +592,7 @@ export class CustomerListComponent implements OnInit {
   customers = signal<Customer[]>([]);
   states    = signal<{code:string; name:string; country:string}[]>([]);
   languages = signal<SupportedLanguage[]>([]);
+  emailRemindersEnabled = signal(false);
   today     = localDateStr();
   search    = "";
   showModal = signal(false);
@@ -639,6 +644,23 @@ export class CustomerListComponent implements OnInit {
     this.doSearch();
     this.loadStates();
     this.adminSvc.getSupportedLanguages().subscribe(langs => this.languages.set(langs));
+    this.loadEmailReminderSetting();
+  }
+
+  private loadEmailReminderSetting() {
+    this.http.get<{ emailEnabled: boolean }>(`${environment.apiUrl}/customers/reminder-settings`).subscribe({
+      next: res => {
+        const enabled = res?.emailEnabled === true;
+        this.emailRemindersEnabled.set(enabled);
+        const ctrl = this.form.get("optInEmail");
+        if (enabled) ctrl?.enable({ emitEvent: false });
+        else ctrl?.disable({ emitEvent: false });
+      },
+      error: () => {
+        this.emailRemindersEnabled.set(false);
+        this.form.get("optInEmail")?.disable({ emitEvent: false });
+      }
+    });
   }
 
   loadStates(country = "US") {
@@ -658,6 +680,7 @@ export class CustomerListComponent implements OnInit {
   }
 
   openModal(c?: Customer) {
+    this.loadEmailReminderSetting();
     this.editing.set(!!c);
     this.error.set("");
     this.selected = c ?? null;
@@ -792,9 +815,14 @@ export class CustomerListComponent implements OnInit {
 
   save() {
     if (this.form.invalid) { this.form.markAllAsTouched(); return; }
+    const val = this.form.getRawValue() as any;
+    if (val.optInEmail && !(val.email ?? "").trim()) {
+      this.form.get("email")?.markAsTouched();
+      this.error.set("Email address is required when opting in to email reminders.");
+      return;
+    }
     this.saving.set(true);
     this.error.set("");
-    const val = this.form.getRawValue() as any;
     const req = this.editing()
       ? this.adminSvc.updateCustomer(this.selected!.id, val)
       : this.adminSvc.createCustomer(val);

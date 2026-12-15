@@ -11,6 +11,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import org.springframework.security.core.GrantedAuthority;
+import org.springframework.web.server.ResponseStatusException;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,10 +35,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     @Autowired
     public JwtAuthenticationFilter(JwtTokenProvider tokenProvider,
-                                   PermissionService permissionService,
-                                   RevokedTokenRepository revokedTokenRepository,
-                                   UserSessionRepository userSessionRepository,
-                                   TenantRepository tenantRepository) {
+            PermissionService permissionService,
+            RevokedTokenRepository revokedTokenRepository,
+            UserSessionRepository userSessionRepository,
+            TenantRepository tenantRepository) {
         this.tokenProvider = tokenProvider;
         this.permissionService = permissionService;
         this.revokedTokenRepository = revokedTokenRepository;
@@ -47,8 +48,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     @Override
     protected void doFilterInternal(HttpServletRequest req,
-                                    HttpServletResponse res,
-                                    FilterChain chain) throws ServletException, IOException {
+            HttpServletResponse res,
+            FilterChain chain) throws ServletException, IOException {
         String token = resolveToken(req);
         if (token != null && tokenProvider.validateToken(token)) {
             // Revocation is shared in the database, so logout works across all
@@ -88,9 +89,20 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 userSessionRepository.touch(tokenId, now);
             }
 
-            Set<String> permissions = permissionService.permissionNamesFor(tenantId, userId);
+            Set<String> permissions;
+            String roleAuthority;
+            try {
+                permissions = permissionService.permissionNamesFor(tenantId, userId);
+                roleAuthority = permissionService.roleAuthorityFor(tenantId, userId);
+            } catch (ResponseStatusException ex) {
+                revokedTokenRepository.revoke(tokenId, tokenProvider.getExpiration(token).toInstant());
+                userSessionRepository.deleteById(tokenId);
+                res.sendError(HttpServletResponse.SC_UNAUTHORIZED,
+                        ex.getReason() != null ? ex.getReason() : "Account unavailable; please sign in again");
+                return;
+            }
             List<GrantedAuthority> authorities = new ArrayList<>();
-            authorities.add(new SimpleGrantedAuthority(permissionService.roleAuthorityFor(tenantId, userId)));
+            authorities.add(new SimpleGrantedAuthority(roleAuthority));
             for (String perm : permissions) {
                 authorities.add(new SimpleGrantedAuthority(perm));
             }

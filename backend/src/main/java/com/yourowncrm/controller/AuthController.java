@@ -1,10 +1,13 @@
 package com.yourowncrm.controller;
 import com.yourowncrm.dto.request.LoginRequest;
 import com.yourowncrm.dto.response.AuthResponse;
+import com.yourowncrm.exception.BusinessException;
 import com.yourowncrm.security.JwtTokenProvider;
+import com.yourowncrm.security.TenantSubdomainResolver;
 import com.yourowncrm.service.UserService;
 import com.yourowncrm.repository.RevokedTokenRepository;
 import com.yourowncrm.repository.UserSessionRepository;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,19 +20,30 @@ import org.springframework.web.bind.annotation.*;
     private final JwtTokenProvider jwtProvider;
     private final RevokedTokenRepository revokedTokenRepository;
     private final UserSessionRepository userSessionRepository;
+    private final TenantSubdomainResolver subdomainResolver;
 
     @org.springframework.beans.factory.annotation.Autowired
     public AuthController(UserService userService, JwtTokenProvider jwtProvider,
                           RevokedTokenRepository revokedTokenRepository,
-                          UserSessionRepository userSessionRepository) {
+                          UserSessionRepository userSessionRepository,
+                          TenantSubdomainResolver subdomainResolver) {
         this.userService = userService;
         this.jwtProvider = jwtProvider;
         this.revokedTokenRepository = revokedTokenRepository;
         this.userSessionRepository = userSessionRepository;
+        this.subdomainResolver = subdomainResolver;
     }
 
     @PostMapping("/login")
-    public AuthResponse login(@Valid @RequestBody LoginRequest req) {
+    public AuthResponse login(@Valid @RequestBody LoginRequest req, HttpServletRequest request) {
+        subdomainResolver.extractSubdomainSlug(request).ifPresent(hostSlug -> {
+            if (req.getTenantSlug() == null || req.getTenantSlug().isBlank()) {
+                req.setTenantSlug(hostSlug);
+            } else if (!hostSlug.equalsIgnoreCase(req.getTenantSlug().trim())) {
+                throw new BusinessException(
+                    "Please sign in at the workspace URL for '" + req.getTenantSlug().trim() + "'.");
+            }
+        });
         return userService.login(req);
     }
 

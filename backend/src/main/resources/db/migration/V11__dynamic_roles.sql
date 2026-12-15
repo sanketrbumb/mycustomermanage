@@ -34,7 +34,18 @@ CREATE TABLE IF NOT EXISTS role_permissions (
     PRIMARY KEY (role_id, permission_name)
 );
 
-CREATE INDEX IF NOT EXISTS idx_role_perms_role ON role_permissions(role_id);
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name   = 'role_permissions'
+          AND column_name  = 'role_id'
+    ) THEN
+        CREATE INDEX IF NOT EXISTS idx_role_perms_role ON role_permissions(role_id);
+    END IF;
+END $$;
 
 -- ── Add role_name to users (nullable during migration, backfilled below) ──────
 ALTER TABLE users
