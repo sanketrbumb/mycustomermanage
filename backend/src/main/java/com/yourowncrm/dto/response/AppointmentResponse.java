@@ -13,6 +13,7 @@ public class AppointmentResponse {
     private Long staffResourceId;
     private String staffResourceName;
     private Long staffId;
+    private Long createdById;
     private String staffName;
     private Long locationId;
     private String locationName;
@@ -49,6 +50,8 @@ public class AppointmentResponse {
     public void setStaffResourceId(Long v) { this.staffResourceId=v; }
     public String getStaffResourceName() { return staffResourceName; }
     public void setStaffResourceName(String v) { this.staffResourceName=v; }
+    public Long getCreatedById() { return createdById; }
+    public void setCreatedById(Long v) { this.createdById=v; }
     public Long getStaffId() { return staffId; }
     public void setStaffId(Long v) { this.staffId=v; }
     public String getStaffName() { return staffName; }

@@ -14,7 +14,7 @@ import { Appointment } from "../../shared/models/appointment.model";
 import { localDateStr } from "../../shared/utils/date.utils";
 import { printHtmlDocument } from "../../shared/utils/print.util";
 import { environment } from "../../../environments/environment";
-import { ChargeCodePickerDialogComponent } from "../../shared/components/charge-code-picker-dialog.component";
+import { Router } from "@angular/router";
 
 // ═══════════════════════════════════════════════════════════════
 // MAIN APPOINTMENT DIALOG
@@ -314,7 +314,8 @@ export class AppointmentDialogComponent implements OnInit {
     private dialog: MatDialog,
     private fb: FormBuilder,
     private snack: MatSnackBar,
-    private http: HttpClient
+    private http: HttpClient,
+    private router: Router
   ) { }
 
   ngOnInit() {
@@ -742,37 +743,8 @@ export class AppointmentDialogComponent implements OnInit {
 
   openVisitNotes() {
     this.saveThenOpen("Visit Notes", appt => {
-      const ref = this.dialog.open(VisitNotesDialogComponent, {
-        width: "820px",
-        maxHeight: "90vh",
-        data: {
-          appointmentId: appt.id,
-          customerFullName: appt.customerFullName,
-          apptDate: appt.apptDate,
-        },
-        disableClose: true,
-      });
-
-      ref.afterClosed().subscribe(saved => {
-        setTimeout(() => {
-          if (saved) {
-            this.apptSvc.get(appt.id).subscribe(updatedAppt => {
-              console.log("Reopening AppointmentDialogComponent with updatedAppt:", updatedAppt);
-              this.dialog.open(AppointmentDialogComponent, {
-                width: "720px",
-                data: { ...this.data, appointment: updatedAppt },
-                disableClose: true,
-              });
-              if (this.data.refreshSchedule) this.data.refreshSchedule();
-            });
-          } else {
-            this.dialog.open(AppointmentDialogComponent, {
-              width: "720px",
-              data: { ...this.data, appointment: appt },
-              disableClose: true,
-            });
-          }
-        }, 200);
+      this.router.navigate(["/appointments", appt.id, "visit-notes"], {
+        queryParams: { customerId: appt.customerId }
       });
     });
   }
@@ -1044,163 +1016,6 @@ export class AllVisitsDialogComponent implements OnInit {
     if (this.toDate) list = list.filter(v => (v.apptDate ?? "") <= this.toDate);
     list.sort((a, b) => (b.apptDate ?? "").localeCompare(a.apptDate ?? ""));
     this.filtered.set(list);
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════
-// VISIT NOTES DIALOG
-// ═══════════════════════════════════════════════════════════════
-@Component({
-  selector: "app-visit-notes-dialog",
-  standalone: true,
-  imports: [CommonModule, FormsModule, MatDialogModule, MatSnackBarModule],
-  template: `
-    <div class="appt-modal">
-      <div class="modal-header">
-        <h3>Visit Notes</h3>
-        <div style="font-size:12px;color:var(--ink-light);margin-left:12px;">{{ data.customerFullName }} — {{ data.apptDate | date:"mediumDate" }}</div>
-        <button class="close-btn" (click)="dialogRef.close(false)">✕</button>
-      </div>
-      <div class="modal-body">
-        <div class="notes-tabs">
-          <div class="ntab" [class.active]="tab === 'soap'" (click)="tab = 'soap'">SOAP Notes</div>
-          <div class="ntab" [class.active]="tab === 'treat'" (click)="tab = 'treat'">Treatment</div>
-          <div class="ntab" [class.active]="tab === 'charges'" (click)="tab = 'charges'">Add'l Charges</div>
-        </div>
-        @if (tab === 'soap') {
-          <div class="g2">
-            <div class="form-group"><label class="form-label">S — Subjective</label><textarea class="form-control" [(ngModel)]="notes.subjective" rows="3" placeholder="What the patient reports…"></textarea></div>
-            <div class="form-group"><label class="form-label">O — Objective</label><textarea class="form-control" [(ngModel)]="notes.objective" rows="3" placeholder="Therapist observations…"></textarea></div>
-            <div class="form-group"><label class="form-label">A — Assessment</label><textarea class="form-control" [(ngModel)]="notes.assessment" rows="3"></textarea></div>
-            <div class="form-group"><label class="form-label">P — Plan</label><textarea class="form-control" [(ngModel)]="notes.plan" rows="3"></textarea></div>
-            <div class="form-group gfull"><label class="form-label">Chief Complaint</label><input class="form-control" [(ngModel)]="notes.chiefComplaint"/></div>
-            <div class="form-group gfull"><label class="form-label">Follow-up</label><textarea class="form-control" [(ngModel)]="notes.followup" rows="2"></textarea></div>
-          </div>
-        }
-        @if (tab === 'treat') {
-          <div class="g2">
-            <div class="form-group gfull"><label class="form-label">Treatment Provided</label><textarea class="form-control" [(ngModel)]="notes.treatment" rows="4"></textarea></div>
-            <div class="form-group gfull"><label class="form-label">Products Used</label><textarea class="form-control" [(ngModel)]="notes.products" rows="3" placeholder="Oils, creams, equipment…"></textarea></div>
-            <div class="form-group"><label class="form-label">Therapist Initials</label><input class="form-control" [(ngModel)]="notes.therapistInitials" placeholder="e.g. MJ"/></div>
-          </div>
-        }
-        @if (tab === 'charges') {
-          @if (visitTypeCharge) {
-            <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:var(--jade-mist);border-radius:var(--radius);margin-bottom:10px;font-size:13px;">
-              <span style="color:var(--jade);font-weight:600;">Base charge (Appt Type)</span>
-              <span style="font-weight:700;">{{ visitTypeCharge.description }} — {{ visitTypeCharge.unitPrice | currency }}</span>
-            </div>
-          }
-          <table style="width:100%;border-collapse:collapse;font-size:13px;">
-            <thead><tr>
-              <th style="padding:7px 10px;text-align:left;background:var(--stone);border-bottom:1px solid var(--stone-mid);">Description</th>
-              <th style="padding:7px 10px;text-align:left;background:var(--stone);border-bottom:1px solid var(--stone-mid);">Code</th>
-              <th style="padding:7px 10px;text-align:left;background:var(--stone);border-bottom:1px solid var(--stone-mid);width:78px;">Qty</th>
-              <th style="padding:7px 10px;text-align:left;background:var(--stone);border-bottom:1px solid var(--stone-mid);width:100px;">Unit Fee</th>
-              <th style="padding:7px 10px;text-align:left;background:var(--stone);border-bottom:1px solid var(--stone-mid);">Total</th>
-              <th style="padding:7px 10px;background:var(--stone);border-bottom:1px solid var(--stone-mid);"></th>
-            </tr></thead>
-            <tbody>
-              @for (row of charges; track $index; let i = $index) {
-                <tr>
-                  <td style="padding:6px 8px;"><input class="form-control" [(ngModel)]="row.description"/></td>
-                  <td style="padding:6px 8px;">
-                    <input class="form-control" [value]="row.code || '—'" readonly
-                           title="Charge code from Charge Master"
-                           style="max-width:100px;background:var(--stone);color:var(--ink-mid);cursor:default;"/>
-                  </td>
-                  <td style="padding:6px 8px;"><input type="text" inputmode="numeric" class="form-control" [(ngModel)]="row.qty" style="width:72px;"/></td>
-                  <td style="padding:6px 8px;"><input type="text" inputmode="decimal" class="form-control" [(ngModel)]="row.unitPrice" style="width:92px;"/></td>
-                  <td style="padding:6px 8px;font-weight:600;">{{ ((+row.qty || 0) * (+row.unitPrice || 0)) | currency }}</td>
-                  <td style="padding:6px 8px;"><button class="btn btn-ghost btn-sm btn-icon" (click)="charges.splice(i,1)" style="color:var(--danger);">✕</button></td>
-                </tr>
-              }
-            </tbody>
-          </table>
-          <button class="btn btn-outline btn-sm" style="margin-top:10px;" (click)="addChargeRow()">+ Add Row</button>
-          <div style="text-align:right;font-size:13px;margin-top:12px;color:var(--jade);">Total: <strong>{{ chargesTotal() | currency }}</strong></div>
-        }
-        @if (saveError()) { <div class="error-alert" style="margin-top:12px;">{{ saveError() }}</div> }
-      </div>
-      <div class="modal-footer" style="padding:14px 24px;border-top:1px solid var(--stone-mid);display:flex;justify-content:flex-end;gap:8px;">
-        <button class="btn btn-ghost" (click)="dialogRef.close(false)">Cancel</button>
-        <button class="btn btn-primary" (click)="save()" [disabled]="saving()">{{ saving() ? "Saving…" : "Save Notes" }}</button>
-      </div>
-    </div>
-  `,
-  styles: [`.appt-modal{display:flex;flex-direction:column;max-height:90vh;} .modal-header{padding:18px 24px 14px;border-bottom:1px solid var(--stone-mid);display:flex;align-items:center;gap:0;justify-content:space-between;} .modal-header h3{font-family:var(--font-display);font-size:22px;color:var(--jade);} .modal-body{padding:20px 24px;overflow-y:auto;flex:1;} .notes-tabs{display:flex;gap:2px;background:var(--stone-mid);padding:3px;border-radius:8px;margin-bottom:16px;} .ntab{padding:6px 14px;border-radius:6px;cursor:pointer;font-size:12px;color:var(--ink-mid);font-weight:500;transition:all .12s;} .ntab.active{background:var(--white);color:var(--jade);box-shadow:var(--shadow-sm);} .error-alert{padding:10px 16px;border-radius:var(--radius);font-size:13px;background:#fde8e6;border:1px solid #f5c6c3;color:#9a1f17;}`]
-})
-export class VisitNotesDialogComponent implements OnInit {
-  tab = "soap"; saving = signal(false); saveError = signal("");
-  notes = { subjective: "", objective: "", assessment: "", plan: "", chiefComplaint: "", followup: "", treatment: "", products: "", therapistInitials: "" };
-
-  /** Only ADDITIONAL charges — VISIT_TYPE row is shown read-only */
-  charges: { description: string; code: string; qty: number; unitPrice: number; }[] = [];
-  visitTypeCharge: { description: string; unitPrice: number } | null = null;
-
-  constructor(
-    @Inject(MAT_DIALOG_DATA) public data: any,
-    public dialogRef: MatDialogRef<VisitNotesDialogComponent>,
-    private http: HttpClient,
-    private snack: MatSnackBar,
-    private dialog: MatDialog
-  ) { }
-
-  addChargeRow() {
-    const ref = this.dialog.open(ChargeCodePickerDialogComponent, {
-      width: "680px",
-      maxHeight: "82vh",
-    });
-    ref.afterClosed().subscribe((cc: ChargeCode | null) => {
-      if (!cc) return;
-      const qty = cc.unit && Number(cc.unit) > 0 ? Number(cc.unit) : 1;
-      this.charges.push({
-        description: cc.description,
-        code: cc.code,
-        qty,
-        unitPrice: Number(cc.unitPrice ?? 0),
-      });
-    });
-  }
-
-  ngOnInit() {
-    // Load SOAP notes
-    this.http.get<any>(`${environment.apiUrl}/appointments/${this.data.appointmentId}/notes`)
-      .subscribe({ next: n => { if (n) { Object.assign(this.notes, { subjective: n.subjective ?? "", objective: n.objective ?? "", assessment: n.assessment ?? "", plan: n.plan ?? "", chiefComplaint: n.chiefComplaint ?? "", followup: n.followup ?? "", treatment: n.treatment ?? "", products: n.products ?? "", therapistInitials: n.therapistInitials ?? "" }); } }, error: () => { } });
-
-    // Load charges from the new appt_charges table
-    this.http.get<any[]>(`${environment.apiUrl}/appointments/${this.data.appointmentId}/charges`)
-      .subscribe({
-        next: rows => {
-          this.visitTypeCharge = rows.find(r => r.source === 'VISIT_TYPE') ?? null;
-          this.charges = rows
-            .filter(r => r.source === 'ADDITIONAL')
-            .map(r => ({ description: r.description ?? '', code: r.chargeCode ?? '', qty: Number(r.quantity ?? 1), unitPrice: Number(r.unitPrice ?? 0) }));
-        },
-        error: () => { }
-      });
-  }
-
-  chargesTotal(): number {
-    const addl = this.charges.reduce((s, r) => s + (Number(r.qty) || 0) * (Number(r.unitPrice) || 0), 0);
-    const base = this.visitTypeCharge ? Number(this.visitTypeCharge.unitPrice) : 0;
-    return base + addl;
-  }
-
-  save() {
-    this.saving.set(true); this.saveError.set("");
-    const sanitizedCharges = this.charges.map(r => ({
-      description: r.description ?? "",
-      code: r.code ?? "",
-      qty: Number(r.qty) || 0,
-      unitPrice: Number(r.unitPrice) || 0,
-    }));
-    const saveNotes$ = this.http.post(`${environment.apiUrl}/appointments/${this.data.appointmentId}/notes`, { ...this.notes });
-    const saveCharges$ = this.http.put(`${environment.apiUrl}/appointments/${this.data.appointmentId}/charges`, sanitizedCharges);
-    forkJoin([saveNotes$, saveCharges$]).subscribe({
-      next: () => { this.saving.set(false); this.snack.open("Notes saved.", "×", { duration: 2500 }); this.dialogRef.close(true); },
-      error: e => { this.saving.set(false); this.saveError.set(e.error?.message ?? "Could not save."); }
-    });
   }
 }
 

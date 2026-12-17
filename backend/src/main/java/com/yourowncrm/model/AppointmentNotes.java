@@ -16,10 +16,16 @@ public class AppointmentNotes {
     @Column(name = "tenant_id", nullable = false)
     private UUID tenantId;
 
+    @Column(name = "customer_id", nullable = false)
+    private Long customerId;
+
     @Column(columnDefinition = "TEXT") private String subjective;
+    @Column(columnDefinition = "TEXT") private String history;
     @Column(columnDefinition = "TEXT") private String objective;
+    @Column(name = "allergies_reaction", columnDefinition = "TEXT") private String allergiesReaction;
     @Column(columnDefinition = "TEXT") private String assessment;
     @Column(columnDefinition = "TEXT") private String plan;
+    @Column(name = "additional_notes", columnDefinition = "TEXT") private String additionalNotes;
     @Column(name = "chief_complaint", length = 300) private String chiefComplaint;
     @Column(columnDefinition = "TEXT") private String followup;
     @Column(columnDefinition = "TEXT") private String treatment;
@@ -37,14 +43,22 @@ public class AppointmentNotes {
     public void setAppointmentId(Long v) { this.appointmentId = v; }
     public UUID getTenantId() { return tenantId; }
     public void setTenantId(UUID v) { this.tenantId = v; }
+    public Long getCustomerId() { return customerId; }
+    public void setCustomerId(Long v) { this.customerId = v; }
     public String getSubjective() { return subjective; }
     public void setSubjective(String v) { this.subjective = v; }
+    public String getHistory() { return history; }
+    public void setHistory(String v) { this.history = v; }
     public String getObjective() { return objective; }
     public void setObjective(String v) { this.objective = v; }
+    public String getAllergiesReaction() { return allergiesReaction; }
+    public void setAllergiesReaction(String v) { this.allergiesReaction = v; }
     public String getAssessment() { return assessment; }
     public void setAssessment(String v) { this.assessment = v; }
     public String getPlan() { return plan; }
     public void setPlan(String v) { this.plan = v; }
+    public String getAdditionalNotes() { return additionalNotes; }
+    public void setAdditionalNotes(String v) { this.additionalNotes = v; }
     public String getChiefComplaint() { return chiefComplaint; }
     public void setChiefComplaint(String v) { this.chiefComplaint = v; }
     public String getFollowup() { return followup; }

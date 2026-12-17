@@ -62,18 +62,24 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
-    @Transactional
+    // Commit failed-login counters even when the invalid-credentials exception is
+    // returned; otherwise Spring's default rollback would reset the lockout counter.
+    @Transactional(noRollbackFor = BusinessException.class)
     public AuthResponse login(LoginRequest req) {
-        var tenant = tenantRepo.findBySlug(req.getTenantSlug())
+        String tenantSlug = req.getTenantSlug() != null
+                ? req.getTenantSlug().trim().toLowerCase(java.util.Locale.ROOT)
+                : "";
+        String usernameInput = req.getUsername() != null ? req.getUsername().trim() : "";
+        var tenant = tenantRepo.findBySlug(tenantSlug)
             .orElseThrow(() -> {
                 AUDIT.warn("LOGIN_FAILED user={} tenant={} reason=tenant_not_found",
-                        req.getUsername(), req.getTenantSlug());
+                        usernameInput, tenantSlug);
                 return new BusinessException("Organisation not found: " + req.getTenantSlug());
             });
-        var user = userRepo.findByTenantIdAndUsername(tenant.getId(), req.getUsername())
+        var user = userRepo.findByTenantIdAndUsernameIgnoreCase(tenant.getId(), usernameInput)
             .orElseThrow(() -> {
                 AUDIT.warn("LOGIN_FAILED user={} tenant={} reason=user_not_found",
-                        req.getUsername(), req.getTenantSlug());
+                        usernameInput, tenantSlug);
                 return new BusinessException("Invalid credentials");
             });
 
@@ -141,8 +147,8 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional
     public User create(UUID tenantId, Map<String, Object> req) {
-        String username = (String) req.get("username");
-        if (userRepo.findByTenantIdAndUsername(tenantId, username).isPresent())
+        String username = requireNonBlankName((String) req.get("username"), "Username");
+        if (userRepo.findByTenantIdAndUsernameIgnoreCase(tenantId, username).isPresent())
             throw new BusinessException("Username already taken: " + username);
         Tenant tenant = tenantRepo.findById(tenantId)
             .orElseThrow(() -> new BusinessException("Tenant not found"));

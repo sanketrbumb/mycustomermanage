@@ -18,6 +18,9 @@ public class ApptCharge {
     @Column(name = "appointment_id", nullable = false)
     private Long appointmentId;
 
+    @Column(name = "customer_id", nullable = false)
+    private Long customerId;
+
     /** "VISIT_TYPE" or "ADDITIONAL" */
     @Column(name = "source", nullable = false, length = 20)
     private String source = "ADDITIONAL";
@@ -50,6 +53,8 @@ public class ApptCharge {
     public void    setTenantId(UUID v)              { this.tenantId = v; }
     public Long    getAppointmentId()               { return appointmentId; }
     public void    setAppointmentId(Long v)         { this.appointmentId = v; }
+    public Long    getCustomerId()                  { return customerId; }
+    public void    setCustomerId(Long v)            { this.customerId = v; }
     public String  getSource()                      { return source; }
     public void    setSource(String v)              { this.source = v; }
     public String  getDescription()                 { return description; }

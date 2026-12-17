@@ -56,7 +56,8 @@ public class StripeConnectService {
             Long discountCodeId,
             String discountCode,
             String discountType,
-            BigDecimal discountValue) {
+            BigDecimal discountValue,
+            String idempotencyKey) {
     }
 
     public StripeConnectService(
@@ -113,7 +114,7 @@ public class StripeConnectService {
     @Transactional
     public Map<String, Object> createOnlinePaymentIntent(UUID tenantId, Long invoiceId) {
         return createOnlinePaymentIntent(tenantId,
-                new IntentDetails(invoiceId, null, null, null, null, null, null, null, null));
+                new IntentDetails(invoiceId, null, null, null, null, null, null, null, null, null));
     }
 
     @Transactional
@@ -134,8 +135,7 @@ public class StripeConnectService {
                     params.build(),
                     RequestOptions.builder()
                             .setApiKey(credentials.secretKey())
-                            .setIdempotencyKey("crm-" + tenantId + "-online-" + target.key() + "-"
-                                    + chargeAmount.toPlainString() + "-" + System.currentTimeMillis())
+                            .setIdempotencyKey(providerIdempotencyKey(tenantId, "online", details.idempotencyKey()))
                             .build());
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("paymentIntentId", pi.getId());
@@ -153,7 +153,7 @@ public class StripeConnectService {
     @Transactional
     public Map<String, Object> startTerminalPayment(UUID tenantId, Long invoiceId, String readerId) {
         return startTerminalPayment(tenantId, readerId,
-                new IntentDetails(invoiceId, null, null, null, null, null, null, null, null));
+                new IntentDetails(invoiceId, null, null, null, null, null, null, null, null, null));
     }
 
     @Transactional
@@ -172,8 +172,7 @@ public class StripeConnectService {
         try {
             RequestOptions opts = RequestOptions.builder()
                     .setApiKey(credentials.secretKey())
-                    .setIdempotencyKey("crm-" + tenantId + "-terminal-" + cleanReader + "-" + target.key() + "-"
-                            + chargeAmount.toPlainString() + "-" + System.currentTimeMillis())
+                    .setIdempotencyKey(providerIdempotencyKey(tenantId, "terminal", details.idempotencyKey()))
                     .build();
             PaymentIntentCreateParams.Builder params = buildIntentParams(
                     tenantId, target, chargeAmount, tip, PaymentMethod.STRIPE_TERMINAL.name(), details);
@@ -357,6 +356,15 @@ public class StripeConnectService {
                     List.of(), appt, totalMax, "Appointment on " + appt.getApptDate());
         }
         throw new BusinessException("Select at least one invoice or appointment to pay.");
+    }
+
+    private String providerIdempotencyKey(UUID tenantId, String mode, String clientKey) {
+        try {
+            String canonical = UUID.fromString(clientKey == null ? "" : clientKey.trim()).toString();
+            return "crm-" + tenantId + "-" + mode + "-" + canonical;
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException("A valid payment attempt idempotency key is required. Please retry from the payment screen.");
+        }
     }
 
     private PaymentIntentCreateParams.Builder buildIntentParams(

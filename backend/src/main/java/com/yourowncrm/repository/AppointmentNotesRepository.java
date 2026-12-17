@@ -9,4 +9,7 @@ import java.util.UUID;
 @Repository
 public interface AppointmentNotesRepository extends TenantScopedRepository<AppointmentNotes> {
     Optional<AppointmentNotes> findByAppointmentIdAndTenantId(Long appointmentId, UUID tenantId);
+
+    Optional<AppointmentNotes> findByAppointmentIdAndTenantIdAndCustomerId(
+            Long appointmentId, UUID tenantId, Long customerId);
 }

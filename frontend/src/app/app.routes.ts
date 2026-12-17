@@ -11,6 +11,7 @@ export const routes: Routes = [
     children: [
       { path: "", redirectTo: "schedule", pathMatch: "full" },
       { path: "schedule",              canActivate: [permissionGuard("SCHEDULE_VIEW")],       loadComponent: () => import("./features/schedule/schedule.component").then(m => m.ScheduleComponent) },
+      { path: "appointments/:id/visit-notes", canActivate: [permissionGuard("SCHEDULE_VIEW", "APPOINTMENT_VIEW_ANY", "APPOINTMENT_VIEW_OWN")], loadComponent: () => import("./features/schedule/visit-notes-page.component").then(m => m.VisitNotesPageComponent) },
       { path: "admin/staff",           canActivate: [permissionGuard("USER_VIEW")],           loadComponent: () => import("./features/admin/staff/staff-list.component").then(m => m.StaffListComponent) },
       { path: "admin/resources",       canActivate: [permissionGuard("RESOURCE_MANAGE")],     loadComponent: () => import("./features/admin/resources/resource-list.component").then(m => m.ResourceListComponent) },
       { path: "admin/visit-types",     canActivate: [permissionGuard("VISIT_TYPE_MANAGE")],   loadComponent: () => import("./features/admin/visit-types/visit-type-list.component").then(m => m.VisitTypeListComponent) },

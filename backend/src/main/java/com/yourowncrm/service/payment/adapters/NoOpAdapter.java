@@ -15,9 +15,9 @@ import java.util.UUID;
  * Every method returns a plausible-looking success response without
  * making any real network call or charging anyone.
  *
- * Set GATEWAY_PROVIDER=noop in your .env to use this.
- * This is the default when GATEWAY_PROVIDER is not set, so you can
- * run the app locally without any payment credentials configured.
+ * Set APP_PAYMENT_PROVIDER=noop in your .env to use this.
+ * The default application profile selects this adapter for local development only.
+ * The production profile requires an explicit real provider and rejects this adapter.
  *
  * In your tests, inject this adapter directly or set the provider to "noop"
  * so unit/integration tests never hit real payment APIs.

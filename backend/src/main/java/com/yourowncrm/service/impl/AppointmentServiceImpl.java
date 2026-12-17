@@ -458,6 +458,7 @@ public class AppointmentServiceImpl implements AppointmentService {
         ApptCharge charge = new ApptCharge();
         charge.setTenantId(appt.getTenantId());
         charge.setAppointmentId(appt.getId());
+        charge.setCustomerId(appt.getCustomer().getId());
         charge.setSource("VISIT_TYPE");
         charge.setDescription(vt.getName());
         charge.setChargeCode(vt.getChargeCode() != null ? vt.getChargeCode().getCode() : null);
@@ -478,6 +479,7 @@ public class AppointmentServiceImpl implements AppointmentService {
     private AppointmentResponse toResponse(Appointment a) {
         AppointmentResponse r = new AppointmentResponse();
         r.setId(a.getId());
+        if (a.getCreatedBy() != null) r.setCreatedById(a.getCreatedBy().getId());
         r.setCustomerId(a.getCustomer().getId());
         r.setCustomerFullName(a.getCustomer().getFirstName() + " " + a.getCustomer().getLastName());
         if (a.getResource() != null) {

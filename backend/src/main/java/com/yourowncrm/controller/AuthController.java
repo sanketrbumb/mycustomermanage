@@ -4,6 +4,7 @@ import com.yourowncrm.dto.response.AuthResponse;
 import com.yourowncrm.exception.BusinessException;
 import com.yourowncrm.security.JwtTokenProvider;
 import com.yourowncrm.security.TenantSubdomainResolver;
+import com.yourowncrm.security.RateLimiter;
 import com.yourowncrm.service.UserService;
 import com.yourowncrm.repository.RevokedTokenRepository;
 import com.yourowncrm.repository.UserSessionRepository;
@@ -21,21 +22,29 @@ import org.springframework.web.bind.annotation.*;
     private final RevokedTokenRepository revokedTokenRepository;
     private final UserSessionRepository userSessionRepository;
     private final TenantSubdomainResolver subdomainResolver;
+    private final RateLimiter rateLimiter;
 
     @org.springframework.beans.factory.annotation.Autowired
     public AuthController(UserService userService, JwtTokenProvider jwtProvider,
                           RevokedTokenRepository revokedTokenRepository,
                           UserSessionRepository userSessionRepository,
-                          TenantSubdomainResolver subdomainResolver) {
+                          TenantSubdomainResolver subdomainResolver,
+                          RateLimiter rateLimiter) {
         this.userService = userService;
         this.jwtProvider = jwtProvider;
         this.revokedTokenRepository = revokedTokenRepository;
         this.userSessionRepository = userSessionRepository;
         this.subdomainResolver = subdomainResolver;
+        this.rateLimiter = rateLimiter;
     }
 
     @PostMapping("/login")
     public AuthResponse login(@Valid @RequestBody LoginRequest req, HttpServletRequest request) {
+        String remoteAddress = request.getRemoteAddr() == null ? "unknown" : request.getRemoteAddr();
+        String tenantKey = req.getTenantSlug() == null ? "" : req.getTenantSlug().trim().toLowerCase(java.util.Locale.ROOT);
+        String usernameKey = req.getUsername() == null ? "" : req.getUsername().trim().toLowerCase(java.util.Locale.ROOT);
+        rateLimiter.check("login-ip", remoteAddress, 30, 60);
+        rateLimiter.check("login-account", tenantKey + ":" + usernameKey, 10, 900);
         subdomainResolver.extractSubdomainSlug(request).ifPresent(hostSlug -> {
             if (req.getTenantSlug() == null || req.getTenantSlug().isBlank()) {
                 req.setTenantSlug(hostSlug);

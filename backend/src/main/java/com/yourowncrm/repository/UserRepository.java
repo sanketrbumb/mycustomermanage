@@ -13,10 +13,9 @@ import java.util.UUID;
 @Repository
 public interface UserRepository extends TenantScopedRepository<User> {
 
-    // Used by AuthController / JwtAuthenticationFilter
+    // Used by Auth / UserServiceImpl for case-insensitive login and uniqueness checks
     Optional<User> findByTenantIdAndUsernameIgnoreCase(UUID tenantId, String username);
 
-    // Old name called by UserServiceImpl — Spring Data generates exact-match query
     Optional<User> findByTenantIdAndUsername(UUID tenantId, String username);
 
     // Used by PublicController signup

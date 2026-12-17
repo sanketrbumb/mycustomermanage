@@ -35,14 +35,14 @@ public class StripeConnectController {
     }
 
     @PutMapping("/connect/settings")
-    @PreAuthorize("hasAuthority('SETTINGS_VIEW')")
+    @PreAuthorize("hasAuthority('SETTINGS_EDIT')")
     public Map<String, Object> updateSettings(@RequestHeader("Authorization") String auth,
             @RequestBody StripeSettingsRequest req) {
         return stripe.updateEnabled(tenant(auth), user(auth), req.enabled());
     }
 
     @PostMapping("/connect/credentials")
-    @PreAuthorize("hasAuthority('SETTINGS_VIEW')")
+    @PreAuthorize("hasAuthority('SETTINGS_EDIT')")
     public Map<String, Object> saveCredentials(@RequestHeader("Authorization") String auth,
             @RequestBody StripeCredentialsRequest req) {
         UUID tenantId = tenant(auth);
@@ -64,33 +64,33 @@ public class StripeConnectController {
     }
 
     @GetMapping("/terminal/readers")
-    @PreAuthorize("hasAuthority('PAYMENT_COLLECT') or hasAuthority('PAYMENT_COLLECT_OWN')")
+    @PreAuthorize("hasAuthority('PAYMENT_COLLECT')")
     public List<Map<String, Object>> terminalReaders(@RequestHeader("Authorization") String auth) {
         return stripe.listTerminalReaders(tenant(auth));
     }
 
     @PostMapping("/payments/online-intent")
-    @PreAuthorize("hasAuthority('PAYMENT_COLLECT') or hasAuthority('PAYMENT_COLLECT_OWN')")
+    @PreAuthorize("hasAuthority('PAYMENT_COLLECT')")
     public Map<String, Object> onlineIntent(@RequestHeader("Authorization") String auth,
             @RequestBody InvoicePaymentRequest req) {
         return stripe.createOnlinePaymentIntent(tenant(auth),
                 toDetails(req.invoiceId(), req.invoiceIds(), req.appointmentId(),
                         req.amount(), req.tipAmount(), req.discountCodeId(), req.discountCode(), req.discountType(),
-                        req.discountValue()));
+                        req.discountValue(), req.idempotencyKey()));
     }
 
     @PostMapping("/payments/terminal")
-    @PreAuthorize("hasAuthority('PAYMENT_COLLECT') or hasAuthority('PAYMENT_COLLECT_OWN')")
+    @PreAuthorize("hasAuthority('PAYMENT_COLLECT')")
     public Map<String, Object> terminal(@RequestHeader("Authorization") String auth,
             @RequestBody TerminalPaymentRequest req) {
         return stripe.startTerminalPayment(tenant(auth), req.readerId(), toDetails(req.invoiceId(), req.invoiceIds(),
                 req.appointmentId(), req.amount(), req.tipAmount(), req.discountCodeId(), req.discountCode(),
                 req.discountType(),
-                req.discountValue()));
+                req.discountValue(), req.idempotencyKey()));
     }
 
     @PostMapping("/payments/verify")
-    @PreAuthorize("hasAuthority('PAYMENT_COLLECT') or hasAuthority('PAYMENT_COLLECT_OWN')")
+    @PreAuthorize("hasAuthority('PAYMENT_COLLECT')")
     public Map<String, Object> verify(@RequestHeader("Authorization") String auth,
             @RequestBody VerifyPaymentRequest req) {
         return stripe.verifyAndRecordPayment(tenant(auth), user(auth), req.paymentIntentId());
@@ -98,9 +98,10 @@ public class StripeConnectController {
 
     private StripeConnectService.IntentDetails toDetails(
             Long invoiceId, List<Long> invoiceIds, Long appointmentId, BigDecimal amount, BigDecimal tipAmount,
-            Long discountCodeId, String discountCode, String discountType, BigDecimal discountValue) {
+            Long discountCodeId, String discountCode, String discountType, BigDecimal discountValue,
+            String idempotencyKey) {
         return new StripeConnectService.IntentDetails(invoiceId, invoiceIds, appointmentId, amount, tipAmount,
-                discountCodeId, discountCode, discountType, discountValue);
+                discountCodeId, discountCode, discountType, discountValue, idempotencyKey);
     }
 
     private UUID tenant(String h) {
@@ -119,12 +120,13 @@ public class StripeConnectController {
 
     public record InvoicePaymentRequest(Long invoiceId, List<Long> invoiceIds, Long appointmentId, BigDecimal amount,
             BigDecimal tipAmount, Long discountCodeId, String discountCode, String discountType,
-            BigDecimal discountValue) {
+            BigDecimal discountValue, String idempotencyKey) {
     }
 
     public record TerminalPaymentRequest(Long invoiceId, List<Long> invoiceIds, Long appointmentId, String readerId,
             BigDecimal amount, BigDecimal tipAmount,
-            Long discountCodeId, String discountCode, String discountType, BigDecimal discountValue) {
+            Long discountCodeId, String discountCode, String discountType, BigDecimal discountValue,
+            String idempotencyKey) {
     }
 
     public record VerifyPaymentRequest(String paymentIntentId) {

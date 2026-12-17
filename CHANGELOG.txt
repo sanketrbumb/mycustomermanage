@@ -679,3 +679,16 @@ Project: Your Own CRM (c:\Git\yourowncrm-git-ready\yourowncrm)
   * Added tenant-level configured Charge Code for Tips (`V42__tenant_tip_charge_code.sql`, `Tenant.tipChargeCodeId`, `TenantFeatureService`, `SettingsController`, `SettingsComponent` Payment Settings dropdown) and populated configured tip charge codes on generated/updated invoice tip lines in `BillingServiceImpl`.
   * Updated `QuickPayDialogComponent`, `PaymentFormComponent`, and `InvoiceListComponent` to remove `−` before `$0.00` when no discount is applied, right-align all amount values and inputs vertically, and bypass the charge-vs-paid mismatch confirmation when `ADD_TIPS` is enabled.
   * Fixed `Total Outstanding` calculation to track actual posted/saved payments (not unsaved pre-populated input defaults), auto-update pre-populated `Paid ($)` when Tips change, auto-save unsaved non-Stripe payments before `Print Receipt` so the receipt reflects the actual persisted DB payment, and print via hidden same-origin iframe (`print.util.ts`) so Print Preview never locks the CRM window.
+
+- [2026-12-15] Case-Insensitive Usernames:
+  * Updated `UserServiceImpl.login` and `UserServiceImpl.create` to use `findByTenantIdAndUsernameIgnoreCase` (with trimmed username and normalized lowercase tenant slug on login).
+  * Added `V43__case_insensitive_username.sql` creating unique functional index `uq_users_tenant_username_ci` on `users (tenant_id, lower(username))`.
+
+- [2026-12-16] Full-Screen Visit Notes & Clinical Data Coupling:
+  * Added `V44__visit_notes_clinical_coupling.sql`: added `customer_id`, `history`, and `additional_notes` to `appointment_notes` and `customer_id` to `appt_charges`, backfilled legacy rows, enforced `NOT NULL`, and added triple composite FKs `(tenant_id, appointment_id, customer_id) -> appointments(tenant_id, id, customer_id)` plus `(tenant_id, customer_id) -> customers(tenant_id, id)`.
+  * Updated `AppointmentNotes`, `ApptCharge`, `AppointmentNotesRepository`, `ApptChargeRepository`, `AppointmentServiceImpl`, and `AppointmentController` to bind clinical notes and appointment charges tightly to `(tenantId, appointmentId, customerId)` and reject any patient/appointment mismatch + audit log clinical note saves.
+  * Replaced `VisitNotesDialogComponent` popup with full-screen `VisitNotesPageComponent` (`/appointments/:id/visit-notes`), saving & closing the appointment dialog first, removing the `SOAP Notes` label, merging all sections into one single page (`Subjective` [Chief Complaint + History], `Objective` [Observation Notes], `Assessment`, `Plan` [Treatment Provided + Additional Notes + Followup + Initials], and separate `Billing` / `Charges` section).
+
+- [2026-12-16] Visit Notes Refinements:
+  * Added `V45__visit_notes_allergies.sql` (`allergies_reaction` column on `appointment_notes`) and `allergiesReaction` binding in `AppointmentNotes` + `AppointmentController`.
+  * Updated `VisitNotesPageComponent`: placed notes inside a dedicated scroll container below the fixed header (preventing sticky overlap/bleed-through), removed Cancel/Save buttons from the top header, added Patient DOB, Gender, and Phone identifiers, added `Allergies/Reaction` under `Objective`, and condensed sections into a single unified sheet separated by thin `1px` lines.

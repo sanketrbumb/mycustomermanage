@@ -15,11 +15,23 @@ public interface ApptChargeRepository extends TenantScopedRepository<ApptCharge>
 
     List<ApptCharge> findByTenantIdAndAppointmentIdOrderBySortOrderAsc(UUID tenantId, Long appointmentId);
 
+    List<ApptCharge> findByTenantIdAndAppointmentIdAndCustomerIdOrderBySortOrderAsc(
+            UUID tenantId, Long appointmentId, Long customerId);
+
     @Modifying
     @Transactional
     @Query("DELETE FROM ApptCharge c WHERE c.appointmentId = :apptId AND c.tenantId = :tenantId AND c.source = :source")
     void deleteByAppointmentIdAndTenantIdAndSource(
             @Param("apptId") Long apptId,
             @Param("tenantId") UUID tenantId,
+            @Param("source") String source);
+
+    @Modifying
+    @Transactional
+    @Query("DELETE FROM ApptCharge c WHERE c.appointmentId = :apptId AND c.tenantId = :tenantId AND c.customerId = :customerId AND c.source = :source")
+    void deleteByAppointmentIdAndTenantIdAndCustomerIdAndSource(
+            @Param("apptId") Long apptId,
+            @Param("tenantId") UUID tenantId,
+            @Param("customerId") Long customerId,
             @Param("source") String source);
 }

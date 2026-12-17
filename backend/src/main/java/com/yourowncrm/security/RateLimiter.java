@@ -5,6 +5,7 @@ import org.springframework.stereotype.Component;
 import java.time.Instant;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Simple in-memory sliding-window rate limiter.
@@ -22,6 +23,7 @@ public class RateLimiter {
 
     private record Window(AtomicInteger count, long resetAt) {}
     private final ConcurrentHashMap<String, Window> store = new ConcurrentHashMap<>();
+    private final AtomicLong operations = new AtomicLong();
 
     /**
      * Returns true if the request is allowed, false if rate limit exceeded.
@@ -35,6 +37,11 @@ public class RateLimiter {
         String key   = action + ":" + clientKey;
         long   nowMs = Instant.now().toEpochMilli();
         long   reset = nowMs + (windowSecs * 1000L);
+
+        // Bound memory growth from high-cardinality client keys without a background thread.
+        if ((operations.incrementAndGet() & 255L) == 0L) {
+            store.entrySet().removeIf(entry -> nowMs > entry.getValue().resetAt());
+        }
 
         Window window = store.compute(key, (k, existing) -> {
             if (existing == null || nowMs > existing.resetAt()) {

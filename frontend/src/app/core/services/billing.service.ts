@@ -1,6 +1,6 @@
 import { Injectable } from "@angular/core";
 import { HttpClient, HttpParams } from "@angular/common/http";
-import { Observable } from "rxjs";
+import { Observable, tap } from "rxjs";
 import { environment } from "../../../environments/environment";
 import { Invoice, ReportSummary } from "../../shared/models/invoice.model";
 
@@ -62,15 +62,52 @@ export class BillingService {
     return this.http.get<any[]>(`${this.base}/stripe/terminal/readers`);
   }
   createStripeOnlineIntent(reqOrInvoiceId: number | any): Observable<any> {
-    const body = typeof reqOrInvoiceId === "number" ? { invoiceId: reqOrInvoiceId } : reqOrInvoiceId;
-    return this.http.post<any>(`${this.base}/stripe/payments/online-intent`, body);
+    const body = typeof reqOrInvoiceId === "number" ? { invoiceId: reqOrInvoiceId } : { ...reqOrInvoiceId };
+    const attempt = this.withStripeAttemptKey(body, "online");
+    return this.http.post<any>(`${this.base}/stripe/payments/online-intent`, attempt.body).pipe(
+      tap(res => this.rememberStripeAttempt(res?.paymentIntentId, attempt.storageKey))
+    );
   }
   startStripeTerminalPayment(reqOrInvoiceId: number | any, readerId?: string): Observable<any> {
-    const body = typeof reqOrInvoiceId === "number" ? { invoiceId: reqOrInvoiceId, readerId } : reqOrInvoiceId;
-    return this.http.post<any>(`${this.base}/stripe/payments/terminal`, body);
+    const body = typeof reqOrInvoiceId === "number" ? { invoiceId: reqOrInvoiceId, readerId } : { ...reqOrInvoiceId };
+    const attempt = this.withStripeAttemptKey(body, "terminal");
+    return this.http.post<any>(`${this.base}/stripe/payments/terminal`, attempt.body).pipe(
+      tap(res => this.rememberStripeAttempt(res?.paymentIntentId, attempt.storageKey))
+    );
   }
   verifyStripePayment(paymentIntentId: string): Observable<any> {
-    return this.http.post<any>(`${this.base}/stripe/payments/verify`, { paymentIntentId });
+    return this.http.post<any>(`${this.base}/stripe/payments/verify`, { paymentIntentId }).pipe(
+      tap(res => {
+        if (res?.verified === true) {
+          const mapKey = `stripe_pi_attempt:${paymentIntentId}`;
+          const storageKey = localStorage.getItem(mapKey);
+          if (storageKey) localStorage.removeItem(storageKey);
+          localStorage.removeItem(mapKey);
+        }
+      })
+    );
+  }
+
+  private withStripeAttemptKey(body: any, mode: "online" | "terminal"): { body: any; storageKey: string } {
+    const invoiceIds = Array.isArray(body.invoiceIds) ? [...body.invoiceIds].sort((a, b) => a - b) : [];
+    let tenantScope = "unknown-tenant";
+    try { tenantScope = JSON.parse(localStorage.getItem("current_user") ?? "{}").tenantId ?? tenantScope; } catch { /* keep isolated fallback scope */ }
+    const scope = [tenantScope, mode, body.invoiceId ?? "", invoiceIds.join(","), body.appointmentId ?? "",
+      body.amount ?? "", body.tipAmount ?? "", body.discountCodeId ?? "", body.discountCode ?? "",
+      body.discountType ?? "", body.discountValue ?? ""].join("|");
+    const storageKey = `stripe_attempt:${scope}`;
+    let attemptId = localStorage.getItem(storageKey);
+    if (!attemptId) {
+      attemptId = typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(16).slice(2)}-${Math.random().toString(16).slice(2)}`;
+      localStorage.setItem(storageKey, attemptId);
+    }
+    return { body: { ...body, idempotencyKey: attemptId }, storageKey };
+  }
+
+  private rememberStripeAttempt(paymentIntentId: string | undefined, storageKey: string): void {
+    if (paymentIntentId) localStorage.setItem(`stripe_pi_attempt:${paymentIntentId}`, storageKey);
   }
 
   // ── Reports ──────────────────────────────────────────────────

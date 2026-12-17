@@ -76,11 +76,16 @@ export class StripePaymentsComponent implements OnInit, OnDestroy {
   status:any=null; invoiceId:number|null=null; terminalInvoiceId:number|null=null;
   readerId=""; paymentAmount:number|null=null; message=""; error="";
   terminalResult:any=null; busy=false; stripe:any=null; elements:any=null; paymentElement:any=null;
+  paymentIntentId:string|null=null;
   private stripeScript?:HTMLScriptElement;
+  private terminalPollTimer?:ReturnType<typeof setInterval>;
 
   constructor(private billing:BillingService) {}
   ngOnInit():void { this.refreshStatus(); }
-  ngOnDestroy():void { try { this.paymentElement?.unmount(); } catch {} }
+  ngOnDestroy():void {
+    try { this.paymentElement?.unmount(); } catch {}
+    if (this.terminalPollTimer) clearInterval(this.terminalPollTimer);
+  }
 
   refreshStatus():void {
     this.busy=true; this.error="";
@@ -99,6 +104,7 @@ export class StripePaymentsComponent implements OnInit, OnDestroy {
           try { this.paymentElement?.unmount(); } catch {}
           await this.loadStripeScript();
           if(!window.Stripe) throw new Error("Stripe.js did not load.");
+          this.paymentIntentId=r.paymentIntentId;
           this.stripe=window.Stripe(r.publishableKey);
           this.elements=this.stripe.elements({clientSecret:r.clientSecret});
           this.paymentElement=this.elements.create("payment");
@@ -115,7 +121,16 @@ export class StripePaymentsComponent implements OnInit, OnDestroy {
     try {
       const result=await this.stripe.confirmPayment({elements:this.elements,redirect:"if_required"});
       if(result.error) this.error=result.error.message||"Card payment failed.";
-      else this.message="Stripe accepted the payment. The CRM invoice will update after the verified webhook is processed.";
+      else if (this.paymentIntentId) {
+        this.billing.verifyStripePayment(this.paymentIntentId).subscribe({
+          next: verification => {
+            this.message = verification?.verified
+              ? "Payment verified and recorded in the CRM."
+              : "Stripe accepted the payment. The CRM will update when payment confirmation is complete.";
+          },
+          error: () => { this.message = "Stripe accepted the payment. The CRM will update after webhook confirmation."; }
+        });
+      }
     } catch(e:any){this.error=e?.message||"Unable to confirm payment.";}
     this.busy=false;
   }
@@ -123,10 +138,48 @@ export class StripePaymentsComponent implements OnInit, OnDestroy {
     if(!this.terminalInvoiceId || !this.readerId.trim()){this.error="Enter an invoice ID and Stripe Terminal reader ID.";return;}
     this.busy=true;this.error="";this.message="";this.terminalResult=null;
     this.billing.startStripeTerminalPayment(this.terminalInvoiceId,this.readerId.trim()).subscribe({
-      next:r=>{this.terminalResult=r;this.message="Reader action started. Ask the customer to present their card to the reader.";this.busy=false;},
+      next:r=>{
+        this.terminalResult=r;
+        this.paymentIntentId=r.paymentIntentId;
+        this.message="Reader action started. Ask the customer to present their card to the reader.";
+        this.busy=false;
+        this.pollTerminalPayment(r.paymentIntentId);
+      },
       error:e=>{this.error=e?.error?.message||"Unable to start Terminal payment.";this.busy=false;}
     });
   }
+  private pollTerminalPayment(paymentIntentId:string):void {
+    if (this.terminalPollTimer) clearInterval(this.terminalPollTimer);
+    let attempts=0;
+    this.terminalPollTimer=setInterval(()=>{
+      attempts++;
+      this.billing.verifyStripePayment(paymentIntentId).subscribe({
+        next:verification=>{
+          if (verification?.verified) {
+            if (this.terminalPollTimer) clearInterval(this.terminalPollTimer);
+            this.terminalPollTimer=undefined;
+            this.message="Terminal payment verified and recorded in the CRM.";
+          } else if (String(verification?.status||"") === "canceled") {
+            if (this.terminalPollTimer) clearInterval(this.terminalPollTimer);
+            this.terminalPollTimer=undefined;
+            this.error=`Terminal payment was not completed (${verification.status}).`;
+          }
+        },
+        error:()=>{
+          if (attempts>=60 && this.terminalPollTimer) {
+            clearInterval(this.terminalPollTimer);
+            this.terminalPollTimer=undefined;
+            this.error="Unable to verify Terminal payment yet. Check the Stripe Dashboard before retrying.";
+          }
+        }
+      });
+      if (attempts>=60 && this.terminalPollTimer) {
+        clearInterval(this.terminalPollTimer);
+        this.terminalPollTimer=undefined;
+      }
+    },3000);
+  }
+
   private loadStripeScript():Promise<void>{
     if(window.Stripe)return Promise.resolve();
     return new Promise((resolve,reject)=>{

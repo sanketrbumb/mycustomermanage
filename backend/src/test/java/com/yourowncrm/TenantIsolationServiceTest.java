@@ -1218,9 +1218,61 @@ class TenantIsolationServiceTest {
 
                 var details = new com.yourowncrm.service.payment.StripeConnectService.IntentDetails(
                                 100L, List.of(100L), null, new BigDecimal("115.00"), new BigDecimal("15.00"),
-                                null, null, null, null);
+                                null, null, null, null, null);
                 BusinessException tipEx = assertThrows(BusinessException.class,
                                 () -> svc.createOnlinePaymentIntent(TENANT_A, details));
                 assertTrue(tipEx.getMessage().contains("Add Tips"));
+        }
+
+        @Test
+        void userService_loginAndCreateAreCaseInsensitive() {
+                Tenant tenant = new Tenant();
+                tenant.setId(TENANT_A);
+                tenant.setName("Holistic Heal");
+                tenant.setSlug("holistic-heal");
+                tenant.setMaxFailedLogins(5);
+                tenant.setMinPasswordLength(6);
+                tenant.setIdleTimeoutMinutes(60);
+
+                User u = new User();
+                u.setId(3L);
+                u.setTenantId(TENANT_A);
+                u.setUsername("testk");
+                u.setFirstName("Test");
+                u.setLastName("User");
+                u.setRole(UserRole.SUPER_ADMIN);
+                u.setPasswordHash("hashed");
+                u.setActive(true);
+                u.setLocked(false);
+
+                com.yourowncrm.security.JwtTokenProvider jwt = mock(com.yourowncrm.security.JwtTokenProvider.class);
+                UserSessionRepository sessionRepo = mock(UserSessionRepository.class);
+                UserServiceImpl authService = new UserServiceImpl(
+                                userRepo, tenantRepo, locationRepo, roleRepo, passwordEncoder, jwt, sessionRepo);
+
+                when(tenantRepo.findBySlug("holistic-heal")).thenReturn(Optional.of(tenant));
+                when(userRepo.findByTenantIdAndUsernameIgnoreCase(TENANT_A, "TestK")).thenReturn(Optional.of(u));
+                when(passwordEncoder.matches("secret123", "hashed")).thenReturn(true);
+                when(userRepo.save(any(User.class))).thenAnswer(i -> i.getArgument(0));
+                when(jwt.generateToken(3L, "testk", "SUPER_ADMIN", TENANT_A)).thenReturn("jwt-tok");
+                when(jwt.getTokenId("jwt-tok")).thenReturn(UUID.randomUUID());
+                when(jwt.getExpiration("jwt-tok")).thenReturn(new Date(System.currentTimeMillis() + 3600_000));
+
+                com.yourowncrm.dto.request.LoginRequest loginReq = new com.yourowncrm.dto.request.LoginRequest();
+                loginReq.setTenantSlug("Holistic-Heal");
+                loginReq.setUsername(" TestK ");
+                loginReq.setPassword("secret123");
+
+                var authRes = authService.login(loginReq);
+                assertEquals("testk", authRes.getUsername());
+                assertEquals("jwt-tok", authRes.getAccessToken());
+
+                // Creating with different casing should be rejected as duplicate
+                Map<String, Object> dupReq = new HashMap<>();
+                dupReq.put("username", "TestK");
+                dupReq.put("password", "secret123");
+                dupReq.put("firstName", "Test");
+                dupReq.put("lastName", "Dup");
+                assertThrows(BusinessException.class, () -> authService.create(TENANT_A, dupReq));
         }
 }

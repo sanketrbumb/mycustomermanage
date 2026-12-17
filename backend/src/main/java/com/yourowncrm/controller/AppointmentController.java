@@ -1,6 +1,7 @@
 package com.yourowncrm.controller;
 
 import com.yourowncrm.dto.request.AppointmentRequest;
+import com.yourowncrm.exception.BusinessException;
 import com.yourowncrm.model.ApptCharge;
 import com.yourowncrm.model.AppointmentNotes;
 import com.yourowncrm.repository.ApptChargeRepository;
@@ -11,7 +12,10 @@ import com.yourowncrm.repository.PaymentRepository;
 import com.yourowncrm.dto.response.AppointmentResponse;
 import com.yourowncrm.dto.response.AvailabilityConflict;
 import com.yourowncrm.security.JwtTokenProvider;
+import com.yourowncrm.security.Permission;
+import com.yourowncrm.security.PermissionService;
 import com.yourowncrm.service.AppointmentService;
+import com.yourowncrm.service.impl.AuditLogService;
 import com.yourowncrm.model.Appointment;
 import com.yourowncrm.exception.ResourceNotFoundException;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,6 +44,19 @@ public class AppointmentController {
     private final ApptChargeRepository        chargeRepo;
     private final PaymentRepository           paymentRepo;
     private final CustomerRepository          customerRepo;
+    private final PermissionService permissionService;
+    private final AuditLogService auditLogService;
+
+    public AppointmentController(AppointmentService service,
+                                  JwtTokenProvider jwtProvider,
+                                  AppointmentNotesRepository notesRepo,
+                                  AppointmentRepository apptRepo,
+                                  ApptChargeRepository chargeRepo,
+                                  PaymentRepository paymentRepo,
+                                  CustomerRepository customerRepo,
+                                  PermissionService permissionService) {
+        this(service, jwtProvider, notesRepo, apptRepo, chargeRepo, paymentRepo, customerRepo, permissionService, null);
+    }
 
     @Autowired
     public AppointmentController(AppointmentService service,
@@ -48,7 +65,9 @@ public class AppointmentController {
                                   AppointmentRepository apptRepo,
                                   ApptChargeRepository chargeRepo,
                                   PaymentRepository paymentRepo,
-                                  CustomerRepository customerRepo) {
+                                  CustomerRepository customerRepo,
+                                  PermissionService permissionService,
+                                  AuditLogService auditLogService) {
         this.service      = service;
         this.jwtProvider  = jwtProvider;
         this.notesRepo    = notesRepo;
@@ -56,6 +75,8 @@ public class AppointmentController {
         this.chargeRepo   = chargeRepo;
         this.paymentRepo  = paymentRepo;
         this.customerRepo = customerRepo;
+        this.permissionService = permissionService;
+        this.auditLogService = auditLogService;
     }
 
     @GetMapping("/daily")
@@ -64,8 +85,14 @@ public class AppointmentController {
             @RequestHeader("Authorization") String token,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
             @RequestParam(required = false) Long locationId) {
-        UUID tenantId = jwtProvider.getTenantId(token.substring(7));
-        return service.getDailySchedule(tenantId, date, locationId);
+        String jwt = token.substring(7);
+        UUID tenantId = jwtProvider.getTenantId(jwt);
+        Long userId = jwtProvider.getUserId(jwt);
+        List<AppointmentResponse> appointments = service.getDailySchedule(tenantId, date, locationId);
+        if (permissionService.has(tenantId, userId, Permission.SCHEDULE_VIEW)
+                || permissionService.has(tenantId, userId, Permission.APPOINTMENT_VIEW_ANY)) return appointments;
+        permissionService.require(tenantId, userId, Permission.APPOINTMENT_VIEW_OWN);
+        return appointments.stream().filter(a -> isOwn(a, userId)).toList();
     }
 
     @GetMapping("/{id}")
@@ -73,11 +100,15 @@ public class AppointmentController {
     public AppointmentResponse getById(
             @RequestHeader("Authorization") String token,
             @PathVariable Long id) {
-        return service.getById(jwtProvider.getTenantId(token.substring(7)), id);
+        String jwt = token.substring(7);
+        UUID tenantId = jwtProvider.getTenantId(jwt);
+        Long userId = jwtProvider.getUserId(jwt);
+        assertAppointmentAccess(tenantId, userId, id, Permission.APPOINTMENT_VIEW_ANY, Permission.APPOINTMENT_VIEW_OWN, true);
+        return service.getById(tenantId, id);
     }
 
     @PostMapping("/check-availability")
-    @PreAuthorize("hasAnyAuthority('APPOINTMENT_CREATE','APPOINTMENT_EDIT_ANY','APPOINTMENT_EDIT_OWN')")
+    @PreAuthorize("hasAnyAuthority('APPOINTMENT_CREATE','APPOINTMENT_EDIT_ANY')")
     public AvailabilityConflict checkAvailability(
             @RequestHeader("Authorization") String token,
             @Valid @RequestBody AppointmentRequest req) {
@@ -103,6 +134,13 @@ public class AppointmentController {
             @Valid @RequestBody AppointmentRequest req) {
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
         Long userId   = jwtProvider.getUserId(token.substring(7));
+        assertAppointmentAccess(tenantId, userId, id, Permission.APPOINTMENT_EDIT_ANY, Permission.APPOINTMENT_EDIT_OWN, false);
+        if (!permissionService.has(tenantId, userId, Permission.APPOINTMENT_EDIT_ANY)
+                && ((req.getStaffId() != null && !userId.equals(req.getStaffId()))
+                    || (req.getStaffResourceId() != null && !userId.equals(req.getStaffResourceId())))) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.FORBIDDEN, "You cannot reassign an appointment with own-record permission.");
+        }
         return service.update(tenantId, id, userId, req);
     }
 
@@ -117,48 +155,85 @@ public class AppointmentController {
         service.cancel(tenantId, id, userId);
     }
 
-    // ── SOAP Notes endpoints ──────────────────────────────────────────────────
+    // ── Visit Notes endpoints (tightly bound to tenantId + appointmentId + customerId) ──
 
     @GetMapping("/{id}/notes")
     @PreAuthorize("hasAnyAuthority('SCHEDULE_VIEW','APPOINTMENT_VIEW_ANY','APPOINTMENT_VIEW_OWN')")
     public ResponseEntity<AppointmentNotes> getNotes(
             @RequestHeader("Authorization") String token,
             @PathVariable Long id) {
-        UUID tenantId = jwtProvider.getTenantId(token.substring(7));
-        findOwnedAppointment(tenantId, id);
-        return notesRepo.findByAppointmentIdAndTenantId(id, tenantId)
+        String jwt = token.substring(7);
+        UUID tenantId = jwtProvider.getTenantId(jwt);
+        Long userId = jwtProvider.getUserId(jwt);
+        assertAppointmentAccess(tenantId, userId, id, Permission.APPOINTMENT_VIEW_ANY, Permission.APPOINTMENT_VIEW_OWN, true);
+        Appointment appt = findOwnedAppointment(tenantId, id);
+        Long customerId = appt.getCustomer() != null ? appt.getCustomer().getId() : null;
+        if (customerId == null) {
+            throw new BusinessException("Appointment is missing linked patient.");
+        }
+        return notesRepo.findByAppointmentIdAndTenantIdAndCustomerId(id, tenantId, customerId)
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
     }
 
     @PostMapping("/{id}/notes")
-    @PreAuthorize("hasAnyAuthority('APPOINTMENT_EDIT_ANY','APPOINTMENT_EDIT_OWN','APPOINTMENT_CREATE')")
+    @Transactional
+    @PreAuthorize("hasAnyAuthority('APPOINTMENT_EDIT_ANY','APPOINTMENT_EDIT_OWN')")
     public AppointmentNotes saveNotes(
             @RequestHeader("Authorization") String token,
             @PathVariable Long id,
             @RequestBody AppointmentNotes req) {
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
         Long userId   = jwtProvider.getUserId(token.substring(7));
-        findOwnedAppointment(tenantId, id);
-        AppointmentNotes notes = notesRepo.findByAppointmentIdAndTenantId(id, tenantId)
-                .orElse(new AppointmentNotes());
+        assertAppointmentAccess(tenantId, userId, id, Permission.APPOINTMENT_EDIT_ANY, Permission.APPOINTMENT_EDIT_OWN, false);
+        Appointment appt = findOwnedAppointment(tenantId, id);
+        Long customerId = appt.getCustomer() != null ? appt.getCustomer().getId() : null;
+        if (customerId == null) {
+            throw new BusinessException("Appointment is missing linked patient.");
+        }
+        if (req.getAppointmentId() != null && !req.getAppointmentId().equals(id)) {
+            throw new BusinessException("Clinical notes appointment ID mismatch.");
+        }
+        if (req.getCustomerId() != null && !req.getCustomerId().equals(customerId)) {
+            throw new BusinessException("Clinical notes patient ID does not match appointment patient.");
+        }
+
+        AppointmentNotes notes = notesRepo.findByAppointmentIdAndTenantIdAndCustomerId(id, tenantId, customerId)
+                .orElseGet(AppointmentNotes::new);
+        boolean isCreate = notes.getId() == null;
         notes.setAppointmentId(id);
         notes.setTenantId(tenantId);
-        notes.setSubjective(req.getSubjective());
-        notes.setObjective(req.getObjective());
-        notes.setAssessment(req.getAssessment());
-        notes.setPlan(req.getPlan());
+        notes.setCustomerId(customerId);
         notes.setChiefComplaint(req.getChiefComplaint());
-        notes.setFollowup(req.getFollowup());
+        String historyVal = req.getHistory() != null ? req.getHistory() : req.getSubjective();
+        notes.setHistory(historyVal);
+        notes.setSubjective(historyVal);
+        notes.setObjective(req.getObjective());
+        notes.setAllergiesReaction(req.getAllergiesReaction());
+        notes.setAssessment(req.getAssessment());
         notes.setTreatment(req.getTreatment());
+        String additionalVal = req.getAdditionalNotes() != null ? req.getAdditionalNotes() : req.getPlan();
+        notes.setAdditionalNotes(additionalVal);
+        notes.setPlan(additionalVal);
+        notes.setFollowup(req.getFollowup());
         notes.setProducts(req.getProducts());
         notes.setTherapistInitials(req.getTherapistInitials());
-        if (notes.getId() == null) notes.setCreatedBy(userId);
+        if (isCreate) notes.setCreatedBy(userId);
         notes.setUpdatedBy(userId);
-        return notesRepo.save(notes);
+        AppointmentNotes saved = notesRepo.save(notes);
+
+        if (auditLogService != null) {
+            Map<String, Object> auditData = new java.util.LinkedHashMap<>();
+            auditData.put("appointmentId", id);
+            auditData.put("customerId", customerId);
+            auditData.put("chiefComplaint", saved.getChiefComplaint());
+            auditData.put("therapistInitials", saved.getTherapistInitials());
+            auditLogService.record(tenantId, isCreate ? "CREATED" : "UPDATED", "APPOINTMENT_NOTES", saved.getId(), userId, null, auditData);
+        }
+        return saved;
     }
 
-    // ── Appointment charges endpoints ─────────────────────────────────────────
+    // ── Appointment charges endpoints (tightly bound to tenantId + appointmentId + customerId) ──
 
     /** Returns all charges (VISIT_TYPE + ADDITIONAL) ordered by sort_order. */
     @GetMapping("/{id}/charges")
@@ -166,35 +241,58 @@ public class AppointmentController {
     public List<ApptCharge> getCharges(
             @RequestHeader("Authorization") String token,
             @PathVariable Long id) {
-        UUID tenantId = jwtProvider.getTenantId(token.substring(7));
-        findOwnedAppointment(tenantId, id);
-        return chargeRepo.findByTenantIdAndAppointmentIdOrderBySortOrderAsc(tenantId, id);
+        String jwt = token.substring(7);
+        UUID tenantId = jwtProvider.getTenantId(jwt);
+        Long userId = jwtProvider.getUserId(jwt);
+        assertAppointmentAccess(tenantId, userId, id, Permission.APPOINTMENT_VIEW_ANY, Permission.APPOINTMENT_VIEW_OWN, true);
+        Appointment appt = findOwnedAppointment(tenantId, id);
+        Long customerId = appt.getCustomer() != null ? appt.getCustomer().getId() : null;
+        if (customerId == null) {
+            throw new BusinessException("Appointment is missing linked patient.");
+        }
+        return chargeRepo.findByTenantIdAndAppointmentIdAndCustomerIdOrderBySortOrderAsc(tenantId, id, customerId);
     }
 
     /**
      * Replaces the ADDITIONAL charges for an appointment.
-     * Accepts: [ {description, code, qty, unitPrice}, ... ]
+     * Accepts: [ {description, code, qty, unitPrice, appointmentId?, customerId?}, ... ]
      * The VISIT_TYPE charge is managed automatically by the appointment service
      * and is never touched here.
      */
     @Transactional
     @PutMapping("/{id}/charges")
-    @PreAuthorize("hasAnyAuthority('APPOINTMENT_EDIT_ANY','APPOINTMENT_EDIT_OWN','APPOINTMENT_CREATE')")
+    @PreAuthorize("hasAnyAuthority('APPOINTMENT_EDIT_ANY','APPOINTMENT_EDIT_OWN')")
     public List<ApptCharge> saveCharges(
             @RequestHeader("Authorization") String token,
             @PathVariable Long id,
             @RequestBody List<Map<String, Object>> rows) {
-        UUID tenantId = jwtProvider.getTenantId(token.substring(7));
+        String jwt = token.substring(7);
+        UUID tenantId = jwtProvider.getTenantId(jwt);
+        Long userId = jwtProvider.getUserId(jwt);
+        assertAppointmentAccess(tenantId, userId, id, Permission.APPOINTMENT_EDIT_ANY, Permission.APPOINTMENT_EDIT_OWN, false);
         Appointment appt = findOwnedAppointment(tenantId, id);
+        Long customerId = appt.getCustomer() != null ? appt.getCustomer().getId() : null;
+        if (customerId == null) {
+            throw new BusinessException("Appointment is missing linked patient.");
+        }
 
-        chargeRepo.deleteByAppointmentIdAndTenantIdAndSource(id, tenantId, "ADDITIONAL");
+        chargeRepo.deleteByAppointmentIdAndTenantIdAndCustomerIdAndSource(id, tenantId, customerId, "ADDITIONAL");
 
         List<ApptCharge> saved = new ArrayList<>();
         for (int i = 0; i < rows.size(); i++) {
             Map<String, Object> row = rows.get(i);
+            Object rowApptId = row.get("appointmentId");
+            if (rowApptId != null && !Long.valueOf(String.valueOf(rowApptId)).equals(id)) {
+                throw new BusinessException("Charge appointment ID mismatch.");
+            }
+            Object rowCustId = row.get("customerId");
+            if (rowCustId != null && !Long.valueOf(String.valueOf(rowCustId)).equals(customerId)) {
+                throw new BusinessException("Charge patient ID does not match appointment patient.");
+            }
             ApptCharge c = new ApptCharge();
             c.setTenantId(tenantId);
             c.setAppointmentId(id);
+            c.setCustomerId(customerId);
             c.setSource("ADDITIONAL");
             c.setDescription(String.valueOf(row.getOrDefault("description", "Service")));
             Object code = row.get("code");
@@ -206,7 +304,7 @@ public class AppointmentController {
         }
 
         // Fetch the base (VISIT_TYPE) price
-        BigDecimal basePrice = chargeRepo.findByTenantIdAndAppointmentIdOrderBySortOrderAsc(tenantId, id)
+        BigDecimal basePrice = chargeRepo.findByTenantIdAndAppointmentIdAndCustomerIdOrderBySortOrderAsc(tenantId, id, customerId)
             .stream()
             .filter(c -> "VISIT_TYPE".equals(c.getSource()))
             .map(ApptCharge::getUnitPrice)
@@ -225,7 +323,7 @@ public class AppointmentController {
         appt.setChargeAmount(newTotal);
         apptRepo.save(appt);
 
-        return chargeRepo.findByTenantIdAndAppointmentIdOrderBySortOrderAsc(tenantId, id);
+        return chargeRepo.findByTenantIdAndAppointmentIdAndCustomerIdOrderBySortOrderAsc(tenantId, id, customerId);
     }
 
     // ── Payment collected at check-in ─────────────────────────────────────────
@@ -236,8 +334,21 @@ public class AppointmentController {
     public ResponseEntity<Map<String, Object>> getPaymentForAppointment(
             @RequestHeader("Authorization") String token,
             @PathVariable Long id) {
-        UUID tenantId = jwtProvider.getTenantId(token.substring(7));
-        findOwnedAppointment(tenantId, id);
+        String jwt = token.substring(7);
+        UUID tenantId = jwtProvider.getTenantId(jwt);
+        Long userId = jwtProvider.getUserId(jwt);
+        if (permissionService.has(tenantId, userId, Permission.BILLING_VIEW)
+                || permissionService.has(tenantId, userId, Permission.PAYMENT_COLLECT)) {
+            findOwnedAppointment(tenantId, id);
+        } else if (permissionService.has(tenantId, userId, Permission.PAYMENT_COLLECT_OWN)) {
+            Appointment appointment = findOwnedAppointment(tenantId, id);
+            if (!isOwn(appointment, userId)) {
+                throw new org.springframework.web.server.ResponseStatusException(
+                        HttpStatus.FORBIDDEN, "Permission denied: own appointment payments only");
+            }
+        } else {
+            assertAppointmentAccess(tenantId, userId, id, Permission.APPOINTMENT_VIEW_ANY, Permission.APPOINTMENT_VIEW_OWN, true);
+        }
         return paymentRepo.findByTenantIdAndAppointmentId(tenantId, id)
             .map(p -> {
                 Map<String, Object> r = new java.util.HashMap<>();
@@ -265,18 +376,48 @@ public class AppointmentController {
     public List<AppointmentResponse> getByCustomer(
             @RequestHeader("Authorization") String token,
             @PathVariable Long customerId) {
-        UUID tenantId = jwtProvider.getTenantId(token.substring(7));
+        String jwt = token.substring(7);
+        UUID tenantId = jwtProvider.getTenantId(jwt);
+        Long userId = jwtProvider.getUserId(jwt);
         customerRepo.findByIdAndTenantId(customerId, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Customer", customerId));
-        return apptRepo
-                .findByTenantIdAndCustomerIdOrderByApptDateDescStartTimeDesc(tenantId, customerId)
-                .stream()
-                .map(service::toResponsePublic)
-                .collect(java.util.stream.Collectors.toList());
+        List<Appointment> appointments = apptRepo
+                .findByTenantIdAndCustomerIdOrderByApptDateDescStartTimeDesc(tenantId, customerId);
+        if (permissionService.has(tenantId, userId, Permission.APPOINTMENT_VIEW_ANY)
+                || permissionService.has(tenantId, userId, Permission.CUSTOMER_VIEW)) {
+            return appointments.stream().map(service::toResponsePublic).toList();
+        }
+        permissionService.require(tenantId, userId, Permission.APPOINTMENT_VIEW_OWN);
+        return appointments.stream().filter(a -> isOwn(a, userId))
+                .map(service::toResponsePublic).toList();
     }
 
     private Appointment findOwnedAppointment(UUID tenantId, Long id) {
         return apptRepo.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Appointment", id));
+    }
+
+    private void assertAppointmentAccess(UUID tenantId, Long userId, Long appointmentId,
+            Permission anyPermission, Permission ownPermission, boolean viewAccess) {
+        if (viewAccess && permissionService.has(tenantId, userId, Permission.SCHEDULE_VIEW)) return;
+        if (permissionService.has(tenantId, userId, anyPermission)) return;
+        permissionService.require(tenantId, userId, ownPermission);
+        Appointment appointment = findOwnedAppointment(tenantId, appointmentId);
+        if (!isOwn(appointment, userId)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.FORBIDDEN, "Permission denied: own appointments only");
+        }
+    }
+
+    private boolean isOwn(Appointment appointment, Long userId) {
+        return (appointment.getStaff() != null && userId.equals(appointment.getStaff().getId()))
+                || (appointment.getStaffResource() != null && userId.equals(appointment.getStaffResource().getId()))
+                || (appointment.getCreatedBy() != null && userId.equals(appointment.getCreatedBy().getId()));
+    }
+
+    private boolean isOwn(AppointmentResponse appointment, Long userId) {
+        return (appointment.getStaffId() != null && userId.equals(appointment.getStaffId()))
+                || (appointment.getStaffResourceId() != null && userId.equals(appointment.getStaffResourceId()))
+                || (appointment.getCreatedById() != null && userId.equals(appointment.getCreatedById()));
     }
 }

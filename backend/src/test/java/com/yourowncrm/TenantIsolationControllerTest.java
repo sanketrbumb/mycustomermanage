@@ -87,7 +87,7 @@ class TenantIsolationControllerTest {
 
         customerController = new CustomerController(customerRepo, pictureRepo, jwtProvider, auditLogService);
         appointmentController = new AppointmentController(
-                appointmentService, jwtProvider, notesRepo, apptRepo, chargeRepo, paymentRepo, customerRepo);
+                appointmentService, jwtProvider, notesRepo, apptRepo, chargeRepo, paymentRepo, customerRepo, permissionService);
         scheduleController = new ResourceScheduleController(
                 scheduleRepo, locationRepo, resourceRepo, userRepo, jwtProvider);
         reminderAdminController = new ReminderAdminController(
@@ -197,6 +197,36 @@ class TenantIsolationControllerTest {
         assertThrows(ResourceNotFoundException.class,
                 () -> appointmentController.saveCharges(TOKEN_A, 888L, List.of()));
         verify(chargeRepo, never()).deleteByAppointmentIdAndTenantIdAndSource(any(), any(), any());
+    }
+
+    @Test
+    void appointmentController_rejectsMismatchedPatientIdOnNotesAndCharges() {
+        Customer realPatient = new Customer();
+        realPatient.setId(55L);
+        realPatient.setTenantId(TENANT_A);
+
+        Appointment appt = new Appointment();
+        appt.setId(101L);
+        appt.setTenantId(TENANT_A);
+        appt.setCustomer(realPatient);
+        when(apptRepo.findByIdAndTenantId(101L, TENANT_A)).thenReturn(Optional.of(appt));
+
+        AppointmentNotes badNote = new AppointmentNotes();
+        badNote.setCustomerId(999L);
+        badNote.setChiefComplaint("Back pain");
+        assertThrows(BusinessException.class,
+                () -> appointmentController.saveNotes(TOKEN_A, 101L, badNote));
+        verify(notesRepo, never()).save(any());
+
+        Map<String, Object> badCharge = Map.of(
+                "customerId", 999L,
+                "description", "Extra session",
+                "qty", 1,
+                "unitPrice", 25
+        );
+        assertThrows(BusinessException.class,
+                () -> appointmentController.saveCharges(TOKEN_A, 101L, List.of(badCharge)));
+        verify(chargeRepo, never()).save(any());
     }
 
     @Test
@@ -434,7 +464,8 @@ class TenantIsolationControllerTest {
                 jwtProvider,
                 mock(com.yourowncrm.repository.RevokedTokenRepository.class),
                 mock(com.yourowncrm.repository.UserSessionRepository.class),
-                resolver);
+                resolver,
+                rateLimiter);
 
         com.yourowncrm.dto.request.LoginRequest wrongTenant = new com.yourowncrm.dto.request.LoginRequest();
         wrongTenant.setTenantSlug("other-spa");

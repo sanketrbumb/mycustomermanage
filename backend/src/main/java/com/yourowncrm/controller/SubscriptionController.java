@@ -47,6 +47,11 @@ public class SubscriptionController {
     @Value("${app.frontend.url:http://localhost:4200}")
     private String frontendUrl;
 
+    @Value("${app.subscription.plans.starter:plan_starter}") private String starterPlanId;
+    @Value("${app.subscription.plans.growth:plan_growth}") private String growthPlanId;
+    @Value("${app.subscription.plans.pro:plan_pro}") private String proPlanId;
+    @Value("${app.payment.provider}") private String paymentProvider;
+
     @Autowired
     public SubscriptionController(GatewayFactory gatewayFactory,
                                   TenantRepository tenantRepo,
@@ -76,6 +81,7 @@ public class SubscriptionController {
         Tenant tenant = tenantRepo.findById(tenantId)
             .orElseThrow(() -> new BusinessException("Tenant not found"));
 
+        String approvedPlanName = approvedPlanName(req.planId());
         PaymentGatewayService gateway = gatewayFactory.get();
 
         // Ensure the tenant has a customer record with the gateway
@@ -92,7 +98,7 @@ public class SubscriptionController {
             tenantId.toString(),
             vendorCustomerId,
             req.planId(),
-            "Subscription to " + req.planName(),
+            "Subscription to " + approvedPlanName,
             null, // null = subscription pricing (amount comes from the plan)
             "usd",
             baseUrl + "/settings/billing?success=true",
@@ -100,7 +106,7 @@ public class SubscriptionController {
             Map.of("tenantId", tenantId.toString(), "plan", req.planId())
         ));
 
-        log.info("Checkout session created for tenant {} plan {}", tenantId, req.planId());
+        log.info("Checkout session created for tenant {} plan {}", tenantId, approvedPlanName);
         return Map.of(
             "checkoutUrl",  session.checkoutUrl(),
             "sessionId",    session.sessionId(),
@@ -142,7 +148,7 @@ public class SubscriptionController {
             "currentPeriodEnd",    tenant.getCurrentPeriodEnd() != null ? tenant.getCurrentPeriodEnd() : "",
             "vendorCustomerId",    tenant.getVendorCustomerId() != null ? tenant.getVendorCustomerId() : "",
             "trialEndsAt",         tenant.getTrialEndsAt() != null ? tenant.getTrialEndsAt() : "",
-            "vendor",              System.getProperty("app.payment.provider", "noop")
+            "vendor",              paymentProvider
         );
     }
 
@@ -162,6 +168,16 @@ public class SubscriptionController {
             frontendUrl + "/settings/billing"
         );
         return Map.of("portalUrl", url);
+    }
+
+    private String approvedPlanName(String requestedPlanId) {
+        if (requestedPlanId == null || requestedPlanId.isBlank()) {
+            throw new BusinessException("A subscription plan must be selected.");
+        }
+        if (requestedPlanId.equals(starterPlanId)) return "Starter";
+        if (requestedPlanId.equals(growthPlanId)) return "Growth";
+        if (requestedPlanId.equals(proPlanId)) return "Pro";
+        throw new BusinessException("The selected subscription plan is not available.");
     }
 
     public record CheckoutBody(String planId, String planName, String email) {}

@@ -110,7 +110,7 @@ public class BillingController {
     }
 
     @PostMapping("/api/payments")
-    @PreAuthorize("hasAnyAuthority('PAYMENT_COLLECT','PAYMENT_COLLECT_OWN')")
+    @PreAuthorize("hasAuthority('PAYMENT_COLLECT')")
     @ResponseStatus(HttpStatus.CREATED)
     public void postPayment(
             @RequestHeader("Authorization") String token,
