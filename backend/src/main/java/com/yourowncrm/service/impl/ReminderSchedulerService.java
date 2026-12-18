@@ -34,19 +34,25 @@ public class ReminderSchedulerService {
     private final TenantRepository tenantRepo;
     private final EmailService emailService;
     private final TenantEmailSettingsService tenantEmailSettings;
+    private final TelnyxSmsService telnyxSmsService;
+    private final TenantSmsSettingsService tenantSmsSettings;
 
     public ReminderSchedulerService(ReminderTemplateRepository templateRepo,
                                     AppointmentRepository apptRepo,
                                     MessageDeliveryRepository deliveryRepo,
                                     TenantRepository tenantRepo,
                                     EmailService emailService,
-                                    TenantEmailSettingsService tenantEmailSettings) {
+                                    TenantEmailSettingsService tenantEmailSettings,
+                                    TelnyxSmsService telnyxSmsService,
+                                    TenantSmsSettingsService tenantSmsSettings) {
         this.templateRepo = templateRepo;
         this.apptRepo = apptRepo;
         this.deliveryRepo = deliveryRepo;
         this.tenantRepo = tenantRepo;
         this.emailService = emailService;
         this.tenantEmailSettings = tenantEmailSettings;
+        this.telnyxSmsService = telnyxSmsService;
+        this.tenantSmsSettings = tenantSmsSettings;
     }
 
     /** Run once a minute. Each tenant's appointments are interpreted in its configured timezone. */
@@ -61,9 +67,11 @@ public class ReminderSchedulerService {
         for (Map.Entry<UUID, List<ReminderTemplate>> entry : byTenant.entrySet()) {
             Tenant tenant = tenantRepo.findById(entry.getKey()).orElse(null);
             if (tenant != null) {
-                List<ReminderTemplate> eligible = tenantEmailSettings.isEnabled(tenant.getId())
-                        ? entry.getValue()
-                        : entry.getValue().stream().filter(t -> !"EMAIL".equalsIgnoreCase(t.getChannel())).toList();
+                List<ReminderTemplate> eligible = entry.getValue().stream().filter(t -> {
+                    String channel = t.getChannel();
+                    return ("EMAIL".equalsIgnoreCase(channel) && tenantEmailSettings.isEnabled(tenant.getId()))
+                            || ("SMS".equalsIgnoreCase(channel) && tenantSmsSettings.isEnabled(tenant.getId()));
+                }).toList();
                 processed += processTenant(tenant, eligible);
             }
         }
@@ -77,7 +85,8 @@ public class ReminderSchedulerService {
         if (tenant == null) return 0;
         List<ReminderTemplate> eligible = templateRepo.findByTenantId(tenantId).stream()
                 .filter(ReminderTemplate::isActive)
-                .filter(t -> tenantEmailSettings.isEnabled(tenantId) || !"EMAIL".equalsIgnoreCase(t.getChannel()))
+                .filter(t -> ("EMAIL".equalsIgnoreCase(t.getChannel()) && tenantEmailSettings.isEnabled(tenantId))
+                        || ("SMS".equalsIgnoreCase(t.getChannel()) && tenantSmsSettings.isEnabled(tenantId)))
                 .toList();
         return processTenant(tenant, eligible);
     }
@@ -102,7 +111,8 @@ public class ReminderSchedulerService {
         for (Appointment appointment : appointments) {
             if (appointment.getDeletedAt() != null || appointment.getVisitStatus() == null) continue;
             Customer customer = appointment.getCustomer();
-            if (customer == null) continue;
+            if (customer == null || !tenant.getId().equals(customer.getTenantId())
+                    || !tenant.getId().equals(appointment.getTenantId())) continue;
             LocalDateTime appointmentLocal = LocalDateTime.of(appointment.getApptDate(), appointment.getStartTime());
             Instant appointmentInstant = appointmentLocal.atZone(zone).toInstant();
             if (!appointmentInstant.isAfter(now)) continue; // never send a reminder after the appointment begins
@@ -132,8 +142,7 @@ public class ReminderSchedulerService {
                     if (!customer.isOptInEmail() || customer.getEmail() == null || customer.getEmail().isBlank()) continue;
                     recipient = customer.getEmail().trim();
                 } else {
-                    // SMS is intentionally not dispatched until an SMS provider is configured.
-                    // Persist an explicit UNSUPPORTED record instead of falsely marking it sent.
+                    // Customer SMS consent is tenant/customer-specific; never infer consent from email opt-in.
                     if (!customer.isOptInSms()) continue;
                     recipient = customer.getPhone() == null ? "" : customer.getPhone().trim();
                     if (recipient.isBlank()) continue;
@@ -142,45 +151,68 @@ public class ReminderSchedulerService {
                 try {
                     deliveryRepo.insertIfAbsent(tenant.getId(), appointment.getId(), selected.getId(),
                             channel, recipient, scheduledAt, now);
-                    MessageDelivery delivery = deliveryRepo.findForUpdate(appointment.getId(), selected.getId()).orElse(null);
-                    if (delivery == null || "SENT".equals(delivery.getStatus()) || "UNSUPPORTED".equals(delivery.getStatus())
+                    MessageDelivery delivery = deliveryRepo.findForUpdate(tenant.getId(), appointment.getId(), selected.getId()).orElse(null);
+                    if (delivery == null || "SENT".equals(delivery.getStatus()) || "ACCEPTED".equals(delivery.getStatus()) || "UNSUPPORTED".equals(delivery.getStatus())
                             || delivery.getAttemptCount() >= MAX_ATTEMPTS
                             || (delivery.getNextAttemptAt() != null && delivery.getNextAttemptAt().isAfter(now))) continue;
 
-                    if (!"EMAIL".equals(channel)) {
-                        delivery.setStatus("UNSUPPORTED");
-                        delivery.setLastError("SMS provider integration is not configured; no message was sent.");
-                        delivery.setNextAttemptAt(null);
-                        deliveryRepo.save(delivery);
-                        continue;
-                    }
-
-                    boolean accepted = emailService.sendReminderEmail(tenant.getId(), recipient,
-                            safeName(customer.getFirstName(), customer.getLastName()),
-                            render(selected.getSubject() == null || selected.getSubject().isBlank()
-                                    ? "Appointment Reminder" : selected.getSubject(), appointment, customer),
-                            buildHtml(selected, appointment, customer));
+                    delivery.setCustomerId(customer.getId());
                     delivery.setAttemptCount(delivery.getAttemptCount() + 1);
-                    if (accepted) {
-                        delivery.setStatus("SENT");
+                    if ("SMS".equals(channel)) {
+                        TelnyxSmsService.SendResult result = telnyxSmsService.send(tenant.getId(), recipient,
+                                render(selected.getBody(), appointment, customer));
+                        // Telnyx acceptance is not proof of handset delivery; webhook processing can later set DELIVERED/FAILED.
+                        delivery.setStatus("ACCEPTED");
+                        delivery.setProviderMessageId(result.messageId());
                         delivery.setSentAt(Instant.now());
                         delivery.setNextAttemptAt(null);
                         delivery.setLastError(null);
                         processed++;
-                        log.info("Reminder accepted by email provider for tenant {}, appointment {}, template {}",
-                                tenant.getId(), appointment.getId(), selected.getId());
+                        log.info("SMS accepted by Telnyx for tenant {}, appointment {}, template {}, segments {}",
+                                tenant.getId(), appointment.getId(), selected.getId(), result.segments());
                     } else {
-                        delivery.setStatus("FAILED");
-                        delivery.setLastError("Email provider did not accept the message. Check provider configuration and application logs.");
-                        delivery.setNextAttemptAt(Instant.now().plus(retryDelay(delivery.getAttemptCount())));
+                        boolean accepted = emailService.sendReminderEmail(tenant.getId(), recipient,
+                                safeName(customer.getFirstName(), customer.getLastName()),
+                                render(selected.getSubject() == null || selected.getSubject().isBlank()
+                                        ? "Appointment Reminder" : selected.getSubject(), appointment, customer),
+                                buildHtml(selected, appointment, customer));
+                        if (accepted) {
+                            delivery.setStatus("SENT");
+                            delivery.setSentAt(Instant.now());
+                            delivery.setNextAttemptAt(null);
+                            delivery.setLastError(null);
+                            processed++;
+                            log.info("Reminder accepted by email provider for tenant {}, appointment {}, template {}",
+                                    tenant.getId(), appointment.getId(), selected.getId());
+                        } else {
+                            delivery.setStatus("FAILED");
+                            delivery.setLastError("Email provider did not accept the message. Check provider configuration and application logs.");
+                            delivery.setNextAttemptAt(Instant.now().plus(retryDelay(delivery.getAttemptCount())));
+                        }
                     }
                     deliveryRepo.save(delivery);
                 } catch (DataAccessException e) {
-                    log.error("Unable to persist reminder delivery for appointment {} and template {}: {}",
-                            appointment.getId(), selected.getId(), e.getMessage());
+                    log.error("Unable to persist reminder delivery for tenant {}, appointment {} and template {}: {}",
+                            tenant.getId(), appointment.getId(), selected.getId(), e.getMessage());
+                } catch (TelnyxSmsService.SmsQuotaExceededException e) {
+                    MessageDelivery deferred = deliveryRepo.findForUpdate(tenant.getId(), appointment.getId(), selected.getId()).orElse(null);
+                    if (deferred != null) {
+                        deferred.setStatus("FAILED");
+                        deferred.setAttemptCount(0);
+                        deferred.setLastError("Monthly SMS allowance reached; retry deferred until the next monthly cycle.");
+                        deferred.setNextAttemptAt(LocalDate.now(ZoneOffset.UTC).plusMonths(1).withDayOfMonth(1).atStartOfDay().toInstant(ZoneOffset.UTC));
+                        deliveryRepo.save(deferred);
+                    }
                 } catch (Exception e) {
-                    log.error("Reminder processing failed for appointment {} and template {}: {}",
-                            appointment.getId(), selected.getId(), e.getMessage(), e);
+                    log.warn("Reminder dispatch failed for tenant {}, appointment {}, template {}: {}",
+                            tenant.getId(), appointment.getId(), selected.getId(), e.getMessage());
+                    MessageDelivery failed = deliveryRepo.findForUpdate(tenant.getId(), appointment.getId(), selected.getId()).orElse(null);
+                    if (failed != null && !"SENT".equals(failed.getStatus()) && !"ACCEPTED".equals(failed.getStatus())) {
+                        failed.setStatus("FAILED");
+                        failed.setLastError(e.getMessage() == null ? "SMS/email dispatch failed" : e.getMessage());
+                        failed.setNextAttemptAt(Instant.now().plus(retryDelay(Math.max(1, failed.getAttemptCount()))));
+                        deliveryRepo.save(failed);
+                    }
                 }
             }
         }

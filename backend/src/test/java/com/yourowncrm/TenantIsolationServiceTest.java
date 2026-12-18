@@ -859,9 +859,11 @@ class TenantIsolationServiceTest {
                 TenantRepository tRepo = mock(TenantRepository.class);
                 EmailService eSvc = mock(EmailService.class);
                 TenantEmailSettingsService emailSettings = mock(TenantEmailSettingsService.class);
+                TelnyxSmsService telnyxSmsService = mock(TelnyxSmsService.class);
+                TenantSmsSettingsService smsSettings = mock(TenantSmsSettingsService.class);
 
                 ReminderSchedulerService scheduler = new ReminderSchedulerService(
-                                tplRepo, aRepo, dRepo, tRepo, eSvc, emailSettings);
+                                tplRepo, aRepo, dRepo, tRepo, eSvc, emailSettings, telnyxSmsService, smsSettings);
 
                 Tenant tenant = new Tenant();
                 tenant.setId(TENANT_A);
@@ -934,10 +936,11 @@ class TenantIsolationServiceTest {
                 when(aRepo.findByDateRange(eq(TENANT_A), any(LocalDate.class), any(LocalDate.class)))
                                 .thenReturn(List.of(cancelledAppt, pendingAppt));
 
-                when(dRepo.findForUpdate(anyLong(), anyLong())).thenAnswer(inv -> {
+                when(dRepo.findForUpdate(eq(TENANT_A), anyLong(), anyLong())).thenAnswer(inv -> {
                         MessageDelivery md = new MessageDelivery();
-                        md.setAppointmentId(inv.getArgument(0));
-                        md.setTemplateId(inv.getArgument(1));
+                        md.setTenantId(inv.getArgument(0));
+                        md.setAppointmentId(inv.getArgument(1));
+                        md.setTemplateId(inv.getArgument(2));
                         md.setStatus("PENDING");
                         md.setAttemptCount(0);
                         return Optional.of(md);
@@ -949,12 +952,12 @@ class TenantIsolationServiceTest {
                 assertEquals(2, sent);
                 // Cancelled appointment only triggers cancelTemplate (101), not legacyTemplate
                 // (102)
-                verify(dRepo).findForUpdate(201L, 101L);
-                verify(dRepo, never()).findForUpdate(201L, 102L);
+                verify(dRepo).findForUpdate(TENANT_A, 201L, 101L);
+                verify(dRepo, never()).findForUpdate(TENANT_A, 201L, 102L);
                 // Pending appointment only triggers legacyTemplate (102), not cancelTemplate
                 // (101)
-                verify(dRepo).findForUpdate(202L, 102L);
-                verify(dRepo, never()).findForUpdate(202L, 101L);
+                verify(dRepo).findForUpdate(TENANT_A, 202L, 102L);
+                verify(dRepo, never()).findForUpdate(TENANT_A, 202L, 101L);
         }
 
         @Test

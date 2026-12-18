@@ -28,6 +28,7 @@ public class ReminderAdminController {
     private final com.yourowncrm.service.impl.EmailService emailService;
     private final com.yourowncrm.service.impl.ReminderSchedulerService schedulerService;
     private final com.yourowncrm.service.impl.TenantEmailSettingsService tenantEmailSettings;
+    private final com.yourowncrm.service.impl.TenantSmsSettingsService tenantSmsSettings;
 
     @Value("${app.email.tenant-provider-settings-enabled:false}")
     private boolean tenantEmailProviderSettingsEnabled;
@@ -39,7 +40,8 @@ public class ReminderAdminController {
                                      JwtTokenProvider jwtProvider,
                                      com.yourowncrm.service.impl.EmailService emailService,
                                      com.yourowncrm.service.impl.ReminderSchedulerService schedulerService,
-                                     com.yourowncrm.service.impl.TenantEmailSettingsService tenantEmailSettings) {
+                                     com.yourowncrm.service.impl.TenantEmailSettingsService tenantEmailSettings,
+                                     com.yourowncrm.service.impl.TenantSmsSettingsService tenantSmsSettings) {
         this.providerRepo = providerRepo;
         this.templateRepo = templateRepo;
         this.visitStatusRepo = visitStatusRepo;
@@ -47,6 +49,7 @@ public class ReminderAdminController {
         this.emailService = emailService;
         this.schedulerService = schedulerService;
         this.tenantEmailSettings = tenantEmailSettings;
+        this.tenantSmsSettings = tenantSmsSettings;
     }
 
     @GetMapping("/languages")
@@ -80,6 +83,9 @@ public class ReminderAdminController {
     public ExternalProvider saveProvider(@RequestHeader("Authorization") String token,
                                          @RequestBody ExternalProvider provider) {
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
+        if ("SMS".equalsIgnoreCase(provider.getProviderType())) {
+            throw new ResponseStatusException(HttpStatus.GONE, "SMS credentials are centrally managed by Your Own CRM; tenant-level provider credentials are not supported");
+        }
         if ("EMAIL".equalsIgnoreCase(provider.getProviderType()) && !tenantEmailProviderSettingsEnabled) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Email provider settings are centrally managed by Your Own CRM");
@@ -126,7 +132,7 @@ public class ReminderAdminController {
         Map<String, Object> res = new HashMap<>();
         res.put("success", true);
         res.put("sentCount", sentCount);
-        res.put("message", "Reminder check complete. " + sentCount + " reminder email(s) dispatched.");
+        res.put("message", "Reminder check complete. " + sentCount + " reminder(s) accepted for dispatch.");
         return ResponseEntity.ok(res);
     }
 
@@ -150,6 +156,29 @@ public class ReminderAdminController {
         return Map.of("emailEnabled", tenantEmailSettings.setEnabled(tenantId, enabled));
     }
 
+    // ── Tenant SMS subscription preference ──────────────────────────────────────
+    @GetMapping("/sms-settings")
+    @PreAuthorize("hasAuthority('SETTINGS_VIEW')")
+    public Map<String, Object> getSmsSettings(@RequestHeader("Authorization") String token) {
+        UUID tenantId = jwtProvider.getTenantId(token.substring(7));
+        var setting = tenantSmsSettings.get(tenantId);
+        return Map.of("smsEnabled", setting.isSmsEnabled(), "senderNumber", setting.getSenderNumber() == null ? "" : setting.getSenderNumber(),
+                "monthlySmsLimit", 500);
+    }
+
+    @PutMapping("/sms-settings")
+    @PreAuthorize("hasAuthority('SETTINGS_EDIT')")
+    public Map<String, Object> updateSmsSettings(@RequestHeader("Authorization") String token,
+                                                  @RequestBody Map<String, Object> request) {
+        UUID tenantId = jwtProvider.getTenantId(token.substring(7));
+        Object value = request.get("smsEnabled");
+        if (!(value instanceof Boolean enabled)) throw new IllegalArgumentException("smsEnabled must be true or false");
+        boolean saved = tenantSmsSettings.setEnabled(tenantId, enabled);
+        var setting = tenantSmsSettings.get(tenantId);
+        return Map.of("smsEnabled", saved, "senderNumber", setting.getSenderNumber() == null ? "" : setting.getSenderNumber(),
+                "monthlySmsLimit", 500);
+    }
+
     // ── Reminder Templates ──────────────────────────────────────────────────────
 
     private void requireEmailEnabled(UUID tenantId) {
@@ -158,12 +187,22 @@ public class ReminderAdminController {
                     "Enable Email notification service in Email Settings before managing templates");
     }
 
+    private void requireChannelEnabled(UUID tenantId, String channel) {
+        if ("EMAIL".equalsIgnoreCase(channel)) requireEmailEnabled(tenantId);
+        else if ("SMS".equalsIgnoreCase(channel)) {
+            if (!tenantSmsSettings.isEnabled(tenantId)) throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Enable SMS notifications in SMS Settings before managing SMS templates");
+        } else throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported reminder channel");
+    }
+
     @GetMapping("/templates")
     @PreAuthorize("hasAuthority('SETTINGS_VIEW')")
     public List<ReminderTemplate> getTemplates(@RequestHeader("Authorization") String token) {
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
-        requireEmailEnabled(tenantId);
-        return templateRepo.findByTenantId(tenantId);
+        return templateRepo.findByTenantId(tenantId).stream()
+                .filter(t -> ("EMAIL".equalsIgnoreCase(t.getChannel()) && tenantEmailSettings.isEnabled(tenantId))
+                        || ("SMS".equalsIgnoreCase(t.getChannel()) && tenantSmsSettings.isEnabled(tenantId)))
+                .toList();
     }
 
     @PostMapping("/templates")
@@ -171,7 +210,8 @@ public class ReminderAdminController {
     public ReminderTemplate saveTemplate(@RequestHeader("Authorization") String token,
                                          @RequestBody ReminderTemplate template) {
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
-        requireEmailEnabled(tenantId);
+        if (template.getChannel() == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Template channel is required");
+        requireChannelEnabled(tenantId, template.getChannel());
         template.setTenantId(tenantId);
 
         if (template.getVisitStatusId() != null) {
@@ -201,9 +241,9 @@ public class ReminderAdminController {
     public ResponseEntity<Void> deleteTemplate(@RequestHeader("Authorization") String token,
                                                @PathVariable Long id) {
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
-        requireEmailEnabled(tenantId);
         ReminderTemplate template = templateRepo.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("ReminderTemplate", id));
+        requireChannelEnabled(tenantId, template.getChannel());
         templateRepo.delete(template);
         return ResponseEntity.ok().build();
     }

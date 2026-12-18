@@ -9,7 +9,7 @@ import { AuthService } from "../../../core/services/auth.service";
 import { NavLabelService } from "../../../core/services/nav-label.service";
 import { AdminService } from "../../../core/services/admin.service";
 import { BillingService } from "../../../core/services/billing.service";
-import { ChargeCode, ExternalProvider, ReminderTemplate, SupportedLanguage, VisitStatus } from "../../../shared/models/admin.model";
+import { ChargeCode, ReminderTemplate, SupportedLanguage, VisitStatus } from "../../../shared/models/admin.model";
 
 /** All customisable nav routes with built-in defaults */
 const NAV_DEFAULTS = [
@@ -55,7 +55,7 @@ const NAV_DEFAULTS = [
           </button>
         }
         <button class="tab-btn" [class.active]="tab() === 'providers'" (click)="openProvidersTab()">
-          💬 SMS Provider
+          💬 SMS Settings
         </button>
         <button class="tab-btn" [class.active]="tab() === 'email'" (click)="openEmailSettingsTab()">
           📧 Email Notifications
@@ -63,7 +63,7 @@ const NAV_DEFAULTS = [
         <button class="tab-btn" [class.active]="tab() === 'payments'" (click)="openStripeSettingsTab()">
           💳 Payment Settings
         </button>
-        @if (emailNotificationsEnabled() && emailSettingLoaded() && !emailSettingDirty()) {
+        @if (((emailNotificationsEnabled() && emailSettingLoaded() && !emailSettingDirty()) || (smsEnabled() && smsSettingsLoaded()))) {
           <button class="tab-btn" [class.active]="tab() === 'emailTemplates'" (click)="openEmailTemplatesTab()">
             📝 Reminder Templates
           </button>
@@ -310,48 +310,39 @@ const NAV_DEFAULTS = [
         }
       }
 
-      <!-- ── Tab: Email / SMS Providers ─────────────────────────────────── -->
+      <!-- ── Tab: Tenant SMS subscription settings ───────────────────────── -->
       @if (tab() === 'providers') {
         <div class="card" style="padding:24px;margin-top:16px;">
-          <p style="font-size:13px;color:var(--ink-light);margin-bottom:20px;">
-            Configure SMS provider details. Email delivery is managed separately under Email Settings.
-          </p>
-
-          <!-- SMS Provider Section -->
-          <h4 class="sect">💬 External SMS Text Service Provider</h4>
-          <div class="g2">
-            <div class="form-group">
-              <label class="form-label">Provider Name</label>
-              <select class="form-control" [(ngModel)]="smsProvider.providerName">
-                <option value="Twilio">Twilio</option>
-                <option value="AWS SNS">AWS SNS</option>
-                <option value="Plivo">Plivo</option>
-                <option value="Custom HTTP">Custom HTTP Gateway</option>
-              </select>
+          <h4 class="sect">💬 SMS Notifications</h4>
+          @if (!smsSettingsLoaded()) {
+            <div style="padding:24px;text-align:center;color:var(--ink-light);">Loading SMS settings…</div>
+          } @else {
+            <div style="padding:16px;background:var(--stone);border-radius:var(--radius);margin-bottom:16px;">
+              <label class="checkbox-label" style="display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;cursor:pointer;">
+                <input type="checkbox" [ngModel]="smsEnabledDraft()" (ngModelChange)="smsEnabledDraft.set($event)" [disabled]="savingSmsSettings()"/>
+                <span>Enable SMS notification service</span>
+              </label>
+              <p style="font-size:12px;color:var(--ink-light);margin:8px 0 0 26px;">
+                Messages are sent through the centrally managed Your Own CRM Telnyx account. Your business does not need its own Telnyx account or API key.
+              </p>
             </div>
-            <div class="form-group">
-              <label class="form-label">Account SID / Key ID</label>
-              <input class="form-control" [(ngModel)]="smsConfig.accountSid" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxx" />
+            <div class="g2">
+              <div class="form-group">
+                <label class="form-label">Assigned business phone number</label>
+                <input class="form-control" [value]="smsSenderNumber() || 'Not assigned yet'" readonly/>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Included monthly SMS allowance</label>
+                <input class="form-control" value="500 SMS segments per month" readonly/>
+              </div>
             </div>
-            <div class="form-group">
-              <label class="form-label">Auth Token / Secret Key</label>
-              <input type="password" class="form-control" [(ngModel)]="smsConfig.authToken" placeholder="••••••••••••" />
+            <p style="font-size:12px;color:var(--ink-light);margin:8px 0 16px;">The allowance resets monthly. Individual message usage and provider costs are not displayed here. Long messages may count as multiple SMS segments.</p>
+            <div style="display:flex;justify-content:flex-end;">
+              <button class="btn btn-primary" (click)="saveSmsProvider()" [disabled]="smsEnabledDraft() === smsEnabled() || savingSmsSettings()">
+                {{ savingSmsSettings() ? 'Saving…' : 'Save SMS Settings' }}
+              </button>
             </div>
-            <div class="form-group">
-              <label class="form-label">From Phone Number / Sender ID</label>
-              <input class="form-control" [(ngModel)]="smsConfig.fromNumber" placeholder="+18005550199" />
-            </div>
-          </div>
-
-          <div style="margin-top:16px;display:flex;justify-content:space-between;align-items:center;">
-            <label class="checkbox-label" style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
-              <input type="checkbox" [(ngModel)]="smsProvider.active" />
-              <span>Enable SMS Service Provider</span>
-            </label>
-            <button class="btn btn-primary" (click)="saveSmsProvider()" [disabled]="savingProvider() === 'SMS'">
-              {{ savingProvider() === 'SMS' ? "Saving…" : "Save SMS Provider" }}
-            </button>
-          </div>
+          }
         </div>
       }
 
@@ -394,7 +385,7 @@ const NAV_DEFAULTS = [
       }
 
       <!-- ── Tab: Reminder Templates (available only after saved opt-in) ─── -->
-      @if (tab() === 'emailTemplates' && emailNotificationsEnabled() && emailSettingLoaded() && !emailSettingDirty()) {
+      @if (tab() === 'emailTemplates' && ((emailNotificationsEnabled() && emailSettingLoaded() && !emailSettingDirty()) || (smsEnabled() && smsSettingsLoaded()))) {
         <div class="card" style="padding:24px;margin-top:16px;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
             <div>
@@ -639,7 +630,6 @@ export class SettingsComponent implements OnInit {
   menuDirty:  Record<string, boolean> = {};
 
   // External Providers
-  savingProvider = signal<string | null>(null);
   showTestEmailModal = signal(false);
   testingEmail = signal(false);
   testRecipientEmail = '';
@@ -680,8 +670,12 @@ export class SettingsComponent implements OnInit {
   stripeCredentialDraft = { publishableKey: '', secretKey: '', webhookSecret: '' };
   stripeTenantId = signal<string | null>(null);
   stripeWebhookEndpoint = () => `${environment.apiUrl}/stripe/webhook/${this.stripeTenantId() ?? 'TENANT_ID'}`;
-  smsProvider: ExternalProvider = { providerType: 'SMS', providerName: 'Twilio', configJson: '{}', active: true };
-  smsConfig = { accountSid: '', authToken: '', fromNumber: '' };
+  smsEnabled = signal(false);
+  smsEnabledDraft = signal(false);
+  smsSettingsLoaded = signal(false);
+  smsSenderNumber = signal('');
+  smsMonthlyLimit = signal(500);
+  savingSmsSettings = signal(false);
 
   // Reminder Templates
   templates = signal<ReminderTemplate[]>([]);
@@ -812,11 +806,18 @@ export class SettingsComponent implements OnInit {
   // ── Providers tab logic ───────────────────────────────────────────────────
   openProvidersTab() {
     this.tab.set('providers');
-    this.adminSvc.getProviders().subscribe(providers => {
-      const sms = providers.find(p => p.providerType === 'SMS');
-      if (sms) {
-        this.smsProvider = sms;
-        try { this.smsConfig = JSON.parse(sms.configJson || '{}'); } catch(e) {}
+    this.smsSettingsLoaded.set(false);
+    this.adminSvc.getTenantSmsSettings().subscribe({
+      next: settings => {
+        this.smsEnabled.set(!!settings.smsEnabled);
+        this.smsEnabledDraft.set(!!settings.smsEnabled);
+        this.smsSenderNumber.set(settings.senderNumber || '');
+        this.smsMonthlyLimit.set(settings.monthlySmsLimit || 500);
+        this.smsSettingsLoaded.set(true);
+      },
+      error: () => {
+        this.smsSettingsLoaded.set(true);
+        this.snack.open('Failed to load SMS settings.', '×', { duration: 3000 });
       }
     });
   }
@@ -866,17 +867,19 @@ export class SettingsComponent implements OnInit {
   }
 
   saveSmsProvider() {
-    this.savingProvider.set('SMS');
-    this.smsProvider.configJson = JSON.stringify(this.smsConfig);
-    this.adminSvc.saveProvider(this.smsProvider).subscribe({
-      next: p => {
-        this.smsProvider = p;
-        this.savingProvider.set(null);
-        this.snack.open("SMS service provider saved.", "×", { duration: 3000 });
+    this.savingSmsSettings.set(true);
+    this.adminSvc.updateTenantSmsSettings(this.smsEnabledDraft()).subscribe({
+      next: settings => {
+        this.smsEnabled.set(!!settings.smsEnabled);
+        this.smsEnabledDraft.set(!!settings.smsEnabled);
+        this.smsSenderNumber.set(settings.senderNumber || '');
+        this.smsMonthlyLimit.set(settings.monthlySmsLimit || 500);
+        this.savingSmsSettings.set(false);
+        this.snack.open('SMS settings saved.', '×', { duration: 3000 });
       },
-      error: () => {
-        this.savingProvider.set(null);
-        this.snack.open("Failed to save SMS provider.", "×", { duration: 3000 });
+      error: err => {
+        this.savingSmsSettings.set(false);
+        this.snack.open(err.error?.message || 'Failed to save SMS settings.', '×', { duration: 4000 });
       }
     });
   }
@@ -1119,12 +1122,14 @@ export class SettingsComponent implements OnInit {
   }
 
   openEmailTemplatesTab() {
-    if (!this.emailSettingLoaded() || !this.emailNotificationsEnabled() || this.emailSettingDirty()) {
-      this.tab.set('email');
+    const emailReady = this.emailSettingLoaded() && this.emailNotificationsEnabled() && !this.emailSettingDirty();
+    const smsReady = this.smsSettingsLoaded() && this.smsEnabled();
+    if (!emailReady && !smsReady) {
+      this.tab.set(this.smsEnabled() ? 'providers' : 'email');
       return;
     }
     this.tab.set('emailTemplates');
-    if (!this.templates().length) this.loadEmailTemplates();
+    this.loadEmailTemplates();
   }
 
   loadEmailTemplates() {
@@ -1132,7 +1137,7 @@ export class SettingsComponent implements OnInit {
     this.adminSvc.getVisitStatuses().subscribe(statuses => this.visitStatuses.set(statuses));
     this.adminSvc.getReminderTemplates().subscribe({
       next: templates => this.templates.set(templates),
-      error: err => this.snack.open(err.error?.message ?? "Failed to load email templates.", "×", { duration: 3000 })
+      error: err => this.snack.open(err.error?.message ?? "Failed to load reminder templates.", "×", { duration: 3000 })
     });
   }
 

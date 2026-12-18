@@ -89,6 +89,12 @@ export class AdminService {
   updateTenantEmailSettings(emailEnabled: boolean): Observable<{ emailEnabled: boolean }> {
     return this.http.put<{ emailEnabled: boolean }>(`${this.base}/reminders/email-settings`, { emailEnabled });
   }
+  getTenantSmsSettings(): Observable<{ smsEnabled: boolean; senderNumber: string; monthlySmsLimit: number }> {
+    return this.http.get<{ smsEnabled: boolean; senderNumber: string; monthlySmsLimit: number }>(`${this.base}/reminders/sms-settings`);
+  }
+  updateTenantSmsSettings(smsEnabled: boolean): Observable<{ smsEnabled: boolean; senderNumber: string; monthlySmsLimit: number }> {
+    return this.http.put<{ smsEnabled: boolean; senderNumber: string; monthlySmsLimit: number }>(`${this.base}/reminders/sms-settings`, { smsEnabled });
+  }
   getProviders():                      Observable<ExternalProvider[]> {
     return this.http.get<ExternalProvider[]>(`${this.base}/reminders/providers`);
   }

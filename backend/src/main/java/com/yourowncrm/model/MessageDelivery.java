@@ -6,7 +6,7 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "message_deliveries", uniqueConstraints = {
-        @UniqueConstraint(name = "uq_message_delivery_appointment_template", columnNames = {"appointment_id", "template_id"})
+        @UniqueConstraint(name = "uq_message_delivery_tenant_appointment_template", columnNames = {"tenant_id", "appointment_id", "template_id"})
 }, indexes = {
         @Index(name = "idx_message_deliveries_due", columnList = "status,next_attempt_at")
 })
@@ -20,6 +20,9 @@ public class MessageDelivery extends BaseEntity {
 
     @Column(name = "appointment_id", nullable = false)
     private Long appointmentId;
+
+    @Column(name = "customer_id")
+    private Long customerId;
 
     @Column(name = "template_id", nullable = false)
     private Long templateId;
@@ -56,6 +59,8 @@ public class MessageDelivery extends BaseEntity {
     public void setTenantId(UUID tenantId) { this.tenantId = tenantId; }
     public Long getAppointmentId() { return appointmentId; }
     public void setAppointmentId(Long appointmentId) { this.appointmentId = appointmentId; }
+    public Long getCustomerId() { return customerId; }
+    public void setCustomerId(Long customerId) { this.customerId = customerId; }
     public Long getTemplateId() { return templateId; }
     public void setTemplateId(Long templateId) { this.templateId = templateId; }
     public String getChannel() { return channel; }

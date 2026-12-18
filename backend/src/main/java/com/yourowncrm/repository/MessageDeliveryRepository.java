@@ -21,7 +21,7 @@ public interface MessageDeliveryRepository extends JpaRepository<MessageDelivery
            status, attempt_count, next_attempt_at, created_at, updated_at)
         VALUES (:tenantId, :appointmentId, :templateId, :channel, :recipient, :scheduledAt,
                 'PENDING', 0, :now, NOW(), NOW())
-        ON CONFLICT (appointment_id, template_id) DO NOTHING
+        ON CONFLICT (tenant_id, appointment_id, template_id) DO NOTHING
         """, nativeQuery = true)
     int insertIfAbsent(@Param("tenantId") UUID tenantId,
                        @Param("appointmentId") Long appointmentId,
@@ -32,7 +32,8 @@ public interface MessageDeliveryRepository extends JpaRepository<MessageDelivery
                        @Param("now") Instant now);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT d FROM MessageDelivery d WHERE d.appointmentId = :appointmentId AND d.templateId = :templateId")
-    Optional<MessageDelivery> findForUpdate(@Param("appointmentId") Long appointmentId,
+    @Query("SELECT d FROM MessageDelivery d WHERE d.tenantId = :tenantId AND d.appointmentId = :appointmentId AND d.templateId = :templateId")
+    Optional<MessageDelivery> findForUpdate(@Param("tenantId") UUID tenantId,
+                                            @Param("appointmentId") Long appointmentId,
                                             @Param("templateId") Long templateId);
 }
