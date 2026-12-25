@@ -170,13 +170,8 @@ public class ReminderAdminController {
     @PreAuthorize("hasAuthority('SETTINGS_EDIT')")
     public Map<String, Object> updateSmsSettings(@RequestHeader("Authorization") String token,
                                                   @RequestBody Map<String, Object> request) {
-        UUID tenantId = jwtProvider.getTenantId(token.substring(7));
-        Object value = request.get("smsEnabled");
-        if (!(value instanceof Boolean enabled)) throw new IllegalArgumentException("smsEnabled must be true or false");
-        boolean saved = tenantSmsSettings.setEnabled(tenantId, enabled);
-        var setting = tenantSmsSettings.get(tenantId);
-        return Map.of("smsEnabled", saved, "senderNumber", setting.getSenderNumber() == null ? "" : setting.getSenderNumber(),
-                "monthlySmsLimit", 500);
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                "SMS settings are managed in Tenancy Admin.");
     }
 
     // ── Reminder Templates ──────────────────────────────────────────────────────

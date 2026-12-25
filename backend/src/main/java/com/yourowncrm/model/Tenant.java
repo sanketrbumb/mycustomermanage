@@ -153,4 +153,11 @@ public class Tenant {
 
     public Long getTipChargeCodeId()         { return tipChargeCodeId; }
     public void setTipChargeCodeId(Long v)   { this.tipChargeCodeId = v; }
+
+    // ── Visit Note Type (default SOAP) ───────────────────────────────────────
+    @Column(name = "visit_note_type", nullable = false, length = 64)
+    private String visitNoteType = "SOAP";
+
+    public String getVisitNoteType()         { return visitNoteType; }
+    public void setVisitNoteType(String v)   { this.visitNoteType = v; }
 }

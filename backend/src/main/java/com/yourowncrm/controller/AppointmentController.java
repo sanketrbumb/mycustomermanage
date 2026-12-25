@@ -218,6 +218,10 @@ public class AppointmentController {
         notes.setFollowup(req.getFollowup());
         notes.setProducts(req.getProducts());
         notes.setTherapistInitials(req.getTherapistInitials());
+        String requestedType = req.getNoteType() != null && !req.getNoteType().isBlank()
+                ? req.getNoteType().trim().toUpperCase(java.util.Locale.ROOT)
+                : "SOAP";
+        notes.setNoteType(requestedType);
         if (isCreate) notes.setCreatedBy(userId);
         notes.setUpdatedBy(userId);
         AppointmentNotes saved = notesRepo.save(notes);
@@ -367,6 +371,138 @@ public class AppointmentController {
                 return ResponseEntity.ok(r);
             })
             .orElse(ResponseEntity.noContent().<Map<String, Object>>build());
+    }
+
+    @GetMapping("/customer/{customerId}/clinical-summary")
+    @PreAuthorize("hasAnyAuthority('SCHEDULE_VIEW','APPOINTMENT_VIEW_ANY','APPOINTMENT_VIEW_OWN','CUSTOMER_VIEW')")
+    public Map<String, Object> getCustomerClinicalSummary(
+            @RequestHeader("Authorization") String token,
+            @PathVariable Long customerId,
+            @RequestParam(required = false) Long excludeAppointmentId) {
+        String jwt = token.substring(7);
+        UUID tenantId = jwtProvider.getTenantId(jwt);
+        Long userId = jwtProvider.getUserId(jwt);
+        if (!permissionService.has(tenantId, userId, Permission.SCHEDULE_VIEW)
+                && !permissionService.has(tenantId, userId, Permission.APPOINTMENT_VIEW_ANY)
+                && !permissionService.has(tenantId, userId, Permission.CUSTOMER_VIEW)) {
+            permissionService.require(tenantId, userId, Permission.APPOINTMENT_VIEW_OWN);
+        }
+
+        var customer = customerRepo.findByIdAndTenantId(customerId, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Customer", customerId));
+
+        List<Appointment> appointments = apptRepo
+                .findByTenantIdAndCustomerIdOrderByApptDateDescStartTimeDesc(tenantId, customerId);
+        Map<Long, Appointment> apptById = new java.util.HashMap<>();
+        Appointment excludedAppt = null;
+        for (Appointment a : appointments) {
+            apptById.put(a.getId(), a);
+            if (excludeAppointmentId != null && excludeAppointmentId.equals(a.getId())) {
+                excludedAppt = a;
+            }
+        }
+
+        List<AppointmentNotes> allNotes = notesRepo.findByTenantIdAndCustomerIdOrderByIdDesc(tenantId, customerId);
+        Map<Long, AppointmentNotes> notesByApptId = new java.util.HashMap<>();
+        for (AppointmentNotes n : allNotes) {
+            notesByApptId.putIfAbsent(n.getAppointmentId(), n);
+        }
+
+        // 1. Collect all past allergies across patient profile + all visit notes (newest first, case-insensitive dedupe)
+        List<Map<String, String>> allergies = new ArrayList<>();
+        java.util.Set<String> seenAllergies = new java.util.HashSet<>();
+
+        if (customer.getAllergies() != null && !customer.getAllergies().isBlank()) {
+            String val = customer.getAllergies().trim();
+            seenAllergies.add(val.toLowerCase(java.util.Locale.ROOT));
+            allergies.add(Map.of("text", val, "source", "Patient Profile"));
+        }
+        for (Appointment a : appointments) {
+            AppointmentNotes n = notesByApptId.get(a.getId());
+            if (n != null && n.getAllergiesReaction() != null && !n.getAllergiesReaction().isBlank()) {
+                String val = n.getAllergiesReaction().trim();
+                String key = val.toLowerCase(java.util.Locale.ROOT);
+                if (seenAllergies.add(key)) {
+                    allergies.add(Map.of(
+                            "text", val,
+                            "source", a.getApptDate() != null ? a.getApptDate().toString() : "Past Visit"));
+                }
+            }
+        }
+        for (AppointmentNotes n : allNotes) {
+            if (n.getAllergiesReaction() != null && !n.getAllergiesReaction().isBlank()) {
+                String val = n.getAllergiesReaction().trim();
+                if (seenAllergies.add(val.toLowerCase(java.util.Locale.ROOT))) {
+                    allergies.add(Map.of("text", val, "source", "Past Visit"));
+                }
+            }
+        }
+
+        // 2. Summary from Last Visit (most recent prior visit with clinical content, exclusive of current visit)
+        Map<String, Object> lastVisitSummary = null;
+        for (Appointment a : appointments) {
+            if (excludeAppointmentId != null && excludeAppointmentId.equals(a.getId())) {
+                continue;
+            }
+            if (excludedAppt != null && excludedAppt.getApptDate() != null && a.getApptDate() != null) {
+                int dateCmp = a.getApptDate().compareTo(excludedAppt.getApptDate());
+                if (dateCmp > 0) continue;
+                if (dateCmp == 0 && excludedAppt.getStartTime() != null && a.getStartTime() != null
+                        && a.getStartTime().isAfter(excludedAppt.getStartTime())) {
+                    continue;
+                }
+            }
+            AppointmentNotes n = notesByApptId.get(a.getId());
+            if (n == null) continue;
+
+            String complaint = firstNonBlank(n.getChiefComplaint(), n.getHistory(), n.getSubjective());
+            String assessment = firstNonBlank(n.getAssessment());
+            String treatment = firstNonBlank(n.getTreatment());
+            String additional = firstNonBlank(n.getAdditionalNotes(), n.getPlan());
+            StringBuilder planBuilder = new StringBuilder();
+            if (!treatment.isEmpty()) planBuilder.append(treatment);
+            if (!additional.isEmpty() && !additional.equalsIgnoreCase(treatment)) {
+                if (planBuilder.length() > 0) planBuilder.append("\n");
+                planBuilder.append(additional);
+            }
+            String treatmentPlan = planBuilder.toString();
+
+            if (complaint.isEmpty() && assessment.isEmpty() && treatmentPlan.isEmpty()) {
+                continue;
+            }
+
+            List<String> combinedParts = new ArrayList<>();
+            if (!complaint.isEmpty()) combinedParts.add("Complaint: " + complaint);
+            if (!assessment.isEmpty()) combinedParts.add("Assessment: " + assessment);
+            if (!treatmentPlan.isEmpty()) combinedParts.add("Treatment Plan: " + treatmentPlan);
+
+            lastVisitSummary = new java.util.LinkedHashMap<>();
+            lastVisitSummary.put("appointmentId", a.getId());
+            lastVisitSummary.put("visitDate", a.getApptDate() != null ? a.getApptDate().toString() : "");
+            lastVisitSummary.put("visitTypeName", a.getVisitType() != null ? a.getVisitType().getName() : "");
+            lastVisitSummary.put("staffName", a.getStaff() != null
+                    ? (a.getStaff().getFirstName() + " " + a.getStaff().getLastName()).trim()
+                    : "");
+            lastVisitSummary.put("chiefComplaint", complaint);
+            lastVisitSummary.put("assessment", assessment);
+            lastVisitSummary.put("treatmentPlan", treatmentPlan);
+            lastVisitSummary.put("combinedSummary", String.join("\n", combinedParts));
+            break;
+        }
+
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("customerId", customerId);
+        out.put("allergies", allergies);
+        out.put("lastVisitSummary", lastVisitSummary);
+        return out;
+    }
+
+    private String firstNonBlank(String... values) {
+        if (values == null) return "";
+        for (String v : values) {
+            if (v != null && !v.isBlank()) return v.trim();
+        }
+        return "";
     }
 
     // ── All visits by customer ────────────────────────────────────────────────

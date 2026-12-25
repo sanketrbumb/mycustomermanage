@@ -93,8 +93,7 @@ class TenantIsolationControllerTest {
                 scheduleRepo, locationRepo, resourceRepo, userRepo, jwtProvider);
         reminderAdminController = new ReminderAdminController(
                 providerRepo, templateRepo, visitStatusRepo, jwtProvider, emailService, schedulerService, tenantEmailSettingsService, tenantSmsSettingsService);
-        publicController = new PublicController(
-                tenantRepo, userRepo, passwordEncoder, rateLimiter, roleSeeder);
+        publicController = new PublicController(tenantRepo);
         auditLogController = new AuditLogController(
                 auditLogService, apptRepo, customerRepo, invoiceRepo, paymentRepo, refundRepo,
                 chargeCodeRepo, discountCodeRepo, permissionService, jwtProvider);
@@ -202,6 +201,8 @@ class TenantIsolationControllerTest {
 
     @Test
     void appointmentController_rejectsMismatchedPatientIdOnNotesAndCharges() {
+        // Isolate patient-ID validation from appointment ownership/permission checks.
+        when(permissionService.has(TENANT_A, 42L, Permission.APPOINTMENT_EDIT_ANY)).thenReturn(true);
         Customer realPatient = new Customer();
         realPatient.setId(55L);
         realPatient.setTenantId(TENANT_A);
@@ -269,8 +270,23 @@ class TenantIsolationControllerTest {
     }
 
     @Test
-    void publicController_signupSeedsDefaultRolesAndSetsRoleName() {
-        PublicController.SignupRequest req = new PublicController.SignupRequest();
+    void tenancyAdminController_createTenantSeedsDefaultRolesAndSetsRoleName() {
+        var profileRepo = mock(TenancyCustomerProfileRepository.class);
+        var smsRepo = mock(TenantSmsSettingRepository.class);
+        var noteTypeRepo = mock(VisitNoteTypeRepository.class);
+        var encryption = mock(com.yourowncrm.service.impl.CredentialEncryptionService.class);
+        when(encryption.encrypt(anyString())).thenReturn(
+                new com.yourowncrm.service.impl.CredentialEncryptionService.EncryptedPayload(new byte[]{1, 2, 3}, "LOCAL_AES_GCM"));
+        var featureSvc = new com.yourowncrm.service.impl.TenantFeatureService(
+                mock(TenantFeatureRepository.class), auditLogService);
+        var resolver = new com.yourowncrm.security.TenantSubdomainResolver("");
+        var tenancySvc = new com.yourowncrm.service.impl.TenancyAdminService(
+                tenantRepo, userRepo, roleSeeder, passwordEncoder, resolver,
+                profileRepo, featureSvc, chargeCodeRepo, smsRepo, noteTypeRepo,
+                encryption, new com.fasterxml.jackson.databind.ObjectMapper());
+        var tenancyCtrl = new TenancyAdminController(tenancySvc, jwtProvider);
+
+        TenancyAdminController.SignupRequest req = new TenancyAdminController.SignupRequest();
         req.setOrgName("Acme Spa");
         req.setOrgSlug("acme-spa");
         req.setFirstName("Alice");
@@ -284,12 +300,13 @@ class TenantIsolationControllerTest {
         when(tenantRepo.save(any(Tenant.class))).thenAnswer(inv -> inv.getArgument(0));
         when(passwordEncoder.encode("SecurePass123")).thenReturn("hashed");
 
-        publicController.signup(req, new MockHttpServletRequest());
+        tenancyCtrl.createTenant(TOKEN_A, req, new MockHttpServletRequest());
 
         verify(roleSeeder).seedDefaultRolesFor(any(UUID.class));
         ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
         verify(userRepo).save(userCaptor.capture());
         assertEquals("SUPER_ADMIN", userCaptor.getValue().getRoleName());
+        verify(profileRepo).save(any(TenancyCustomerProfile.class));
     }
 
     @Test
@@ -442,7 +459,7 @@ class TenantIsolationControllerTest {
     @Test
     void subdomainContextAndLogin_enforceTenantSubdomainMatch() {
         var resolver = new com.yourowncrm.security.TenantSubdomainResolver("busaalcsm.com");
-        var subPublic = new PublicController(tenantRepo, userRepo, passwordEncoder, rateLimiter, roleSeeder, resolver);
+        var subPublic = new PublicController(tenantRepo, resolver);
 
         Tenant serenity = new Tenant();
         serenity.setId(TENANT_A);
@@ -513,6 +530,36 @@ class TenantIsolationControllerTest {
     }
 
     @Test
+    void customerController_enforcesSmsAndPhoneForSmsReminders() {
+        var custCtrl = new CustomerController(
+                customerRepo, pictureRepo, jwtProvider, auditLogService,
+                tenantEmailSettingsService, tenantSmsSettingsService);
+
+        when(tenantSmsSettingsService.isEnabled(TENANT_A)).thenReturn(false);
+        assertEquals(false, custCtrl.getReminderSettings(TOKEN_A).get("smsEnabled"));
+
+        CustomerUpdateRequest req = new CustomerUpdateRequest();
+        req.setFirstName("Jane");
+        req.setLastName("Doe");
+        req.setPhone("555-0100");
+        req.setOptInSms(true);
+        assertThrows(BusinessException.class, () -> custCtrl.create(TOKEN_A, req));
+
+        when(tenantSmsSettingsService.isEnabled(TENANT_A)).thenReturn(true);
+        assertEquals(true, custCtrl.getReminderSettings(TOKEN_A).get("smsEnabled"));
+        req.setPhone("   ");
+        assertThrows(BusinessException.class, () -> custCtrl.create(TOKEN_A, req));
+
+        req.setPhone("+15550100");
+        when(customerRepo.save(any(Customer.class))).thenAnswer(inv -> {
+            Customer c = inv.getArgument(0);
+            c.setId(89L);
+            return c;
+        });
+        assertEquals(201, custCtrl.create(TOKEN_A, req).getStatusCode().value());
+    }
+
+    @Test
     void roleController_backfillsDefaultRolesWhenEmptyAndTrimsNewRoleNames() {
         RoleRepository roleRepo = mock(RoleRepository.class);
         RoleController roleCtrl = new RoleController(roleRepo, jwtProvider, roleSeeder);
@@ -550,7 +597,7 @@ class TenantIsolationControllerTest {
     }
 
     @Test
-    void settingsController_readsAndUpdatesTenancyFeaturesScopedToTenant() {
+    void settingsController_readsFeaturesScopedToTenantAndBlocksSelfServiceTipsEdit() {
         TenantFeatureRepository featureRepo = mock(TenantFeatureRepository.class);
         var featureService = new com.yourowncrm.service.impl.TenantFeatureService(featureRepo, auditLogService);
         var settingsCtrl = new SettingsController(tenantRepo, jwtProvider, featureService);
@@ -560,23 +607,74 @@ class TenantIsolationControllerTest {
         @SuppressWarnings("unchecked")
         Map<String, Boolean> initialMap = (Map<String, Boolean>) initial.get("features");
         assertEquals(false, initialMap.get("ADD_TIPS"));
+        assertEquals("SOAP", initial.get("visitNoteType"));
 
-        when(featureRepo.findByTenantIdAndFeatureKey(TENANT_A, "ADD_TIPS")).thenReturn(Optional.empty());
-        when(featureRepo.save(any(TenantFeature.class))).thenAnswer(inv -> {
-            TenantFeature f = inv.getArgument(0);
-            org.springframework.test.util.ReflectionTestUtils.setField(f, "id", 15L);
-            return f;
-        });
-        TenantFeature enabledRow = new TenantFeature();
-        enabledRow.setTenantId(TENANT_A);
-        enabledRow.setFeatureKey("ADD_TIPS");
-        enabledRow.setEnabled(true);
-        when(featureRepo.findAllByTenantId(TENANT_A)).thenReturn(List.of(enabledRow));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> settingsCtrl.updateFeature(TOKEN_A, "ADD_TIPS", Map.of("enabled", true)));
 
-        Map<String, Object> updated = settingsCtrl.updateFeature(TOKEN_A, "ADD_TIPS", Map.of("enabled", true));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> reminderAdminController.updateSmsSettings(TOKEN_A, Map.of("smsEnabled", true)));
+    }
+
+    @Test
+    void appointmentController_clinicalSummaryAggregatesAllergiesAndLastVisit() {
+        Customer cust = new Customer();
+        cust.setId(5L);
+        cust.setTenantId(TENANT_A);
+        cust.setAllergies("Penicillin");
+        when(customerRepo.findByIdAndTenantId(5L, TENANT_A)).thenReturn(Optional.of(cust));
+
+        Appointment current = new Appointment();
+        current.setId(100L);
+        current.setTenantId(TENANT_A);
+        current.setCustomer(cust);
+        current.setApptDate(java.time.LocalDate.of(2026, 12, 21));
+
+        Appointment prior = new Appointment();
+        prior.setId(90L);
+        prior.setTenantId(TENANT_A);
+        prior.setCustomer(cust);
+        prior.setApptDate(java.time.LocalDate.of(2026, 12, 14));
+
+        when(apptRepo.findByTenantIdAndCustomerIdOrderByApptDateDescStartTimeDesc(TENANT_A, 5L))
+                .thenReturn(List.of(current, prior));
+
+        AppointmentNotes currentNotes = new AppointmentNotes();
+        currentNotes.setAppointmentId(100L);
+        currentNotes.setTenantId(TENANT_A);
+        currentNotes.setCustomerId(5L);
+        currentNotes.setChiefComplaint("Today complaint");
+        currentNotes.setAllergiesReaction("Penicillin"); // duplicate of profile
+
+        AppointmentNotes priorNotes = new AppointmentNotes();
+        priorNotes.setAppointmentId(90L);
+        priorNotes.setTenantId(TENANT_A);
+        priorNotes.setCustomerId(5L);
+        priorNotes.setChiefComplaint("Neck stiffness");
+        priorNotes.setAssessment("Cervical strain");
+        priorNotes.setTreatment("Manual therapy");
+        priorNotes.setAdditionalNotes("Stretching twice daily");
+        priorNotes.setAllergiesReaction("Latex");
+
+        when(notesRepo.findByTenantIdAndCustomerIdOrderByIdDesc(TENANT_A, 5L))
+                .thenReturn(List.of(currentNotes, priorNotes));
+        when(permissionService.has(TENANT_A, 42L, Permission.SCHEDULE_VIEW)).thenReturn(true);
+
+        Map<String, Object> summary = appointmentController.getCustomerClinicalSummary(TOKEN_A, 5L, 100L);
+
         @SuppressWarnings("unchecked")
-        Map<String, Boolean> updatedMap = (Map<String, Boolean>) updated.get("features");
-        assertEquals(true, updatedMap.get("ADD_TIPS"));
-        verify(auditLogService).record(eq(TENANT_A), eq("UPDATED"), eq("TENANT_FEATURE"), eq(15L), eq(42L), anyMap(), anyMap());
+        List<Map<String, String>> allergies = (List<Map<String, String>>) summary.get("allergies");
+        assertEquals(2, allergies.size());
+        assertEquals("Penicillin", allergies.get(0).get("text"));
+        assertEquals("Latex", allergies.get(1).get("text"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> lastVisit = (Map<String, Object>) summary.get("lastVisitSummary");
+        assertNotNull(lastVisit);
+        assertEquals(90L, lastVisit.get("appointmentId"));
+        assertEquals("Neck stiffness", lastVisit.get("chiefComplaint"));
+        assertEquals("Cervical strain", lastVisit.get("assessment"));
+        assertTrue(String.valueOf(lastVisit.get("treatmentPlan")).contains("Manual therapy"));
+        assertTrue(String.valueOf(lastVisit.get("treatmentPlan")).contains("Stretching twice daily"));
     }
 }

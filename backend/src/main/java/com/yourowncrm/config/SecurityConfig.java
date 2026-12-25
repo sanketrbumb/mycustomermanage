@@ -54,7 +54,9 @@ public class SecurityConfig {
                         // ── Genuinely public — no JWT ever needed ─────────────────────
                         .requestMatchers("/api/auth/login").permitAll()
                         .requestMatchers("/api/auth/refresh").permitAll()
-                        .requestMatchers("/api/public/**").permitAll() // signup + slug check
+                        .requestMatchers("/api/tenancy-admin/auth/login").permitAll()
+                        .requestMatchers("/api/tenancy-admin/auth/logout").permitAll()
+                        .requestMatchers("/api/public/tenant-context", "/api/public/practice-name").permitAll()
                         .requestMatchers("/api/billing/webhook").permitAll() // verified by gateway signature
                         .requestMatchers("/api/stripe/webhook/**").permitAll() // verified by tenant-specific Stripe
                                                                                // webhook signature

@@ -3,6 +3,7 @@ package com.yourowncrm.repository;
 import com.yourowncrm.model.AppointmentNotes;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -12,4 +13,6 @@ public interface AppointmentNotesRepository extends TenantScopedRepository<Appoi
 
     Optional<AppointmentNotes> findByAppointmentIdAndTenantIdAndCustomerId(
             Long appointmentId, UUID tenantId, Long customerId);
+
+    List<AppointmentNotes> findByTenantIdAndCustomerIdOrderByIdDesc(UUID tenantId, Long customerId);
 }

@@ -1,17 +1,18 @@
 import { Component, signal } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
-import { HttpClient, HttpClientModule } from "@angular/common/http";
+import { HttpClient } from "@angular/common/http";
 import { Router, RouterLink } from "@angular/router";
 import { environment } from "../../../environments/environment";
 import { buildTenantWorkspaceUrl } from "../../shared/utils/tenant-host.utils";
+import { TenancyAdminService } from "../../core/services/tenancy-admin.service";
 import { debounceTime, Subject } from "rxjs";
 import { switchMap } from "rxjs/operators";
 
 @Component({
   selector: "app-signup",
   standalone: true,
-  imports: [CommonModule, FormsModule, HttpClientModule, RouterLink],
+  imports: [CommonModule, FormsModule, RouterLink],
   template: `
     <div class="signup-shell">
       <!-- Left panel — branding -->
@@ -29,8 +30,8 @@ import { switchMap } from "rxjs/operators";
           <li>🔒 HIPAA-friendly, fully multi-tenant</li>
         </ul>
         <div class="signup-footer">
-          Already have an account?
-          <a routerLink="/login" class="login-link">Sign in →</a>
+          Tenancy Admin Portal ·
+          <a routerLink="/tenancy-admin" class="login-link">← Back to Home</a>
         </div>
       </div>
 
@@ -38,8 +39,8 @@ import { switchMap } from "rxjs/operators";
       <div class="signup-right">
         @if (!success()) {
           <div class="signup-card">
-            <h1 class="signup-title">Start your free trial</h1>
-            <p class="signup-sub">Set up your spa in minutes. No credit card required.</p>
+            <h1 class="signup-title">Create New Tenant</h1>
+            <p class="signup-sub">Guided step-by-step setup to provision a new practice workspace.</p>
 
             <!-- Step indicator -->
             <div class="steps">
@@ -199,20 +200,25 @@ import { switchMap } from "rxjs/operators";
         @if (success()) {
           <div class="signup-card success-card">
             <div class="success-icon">🎉</div>
-            <h2 class="success-title">Welcome to Your Own CRM!</h2>
+            <h2 class="success-title">Tenant Created!</h2>
             <p class="success-msg">
-              Your account for <strong>{{ orgName }}</strong> has been created.
-              Log in to start setting up your practice.
+              The workspace for <strong>{{ orgName }}</strong> has been provisioned.
+              Save these credentials or configure features now.
             </p>
             <div class="success-creds">
               <div class="cred-row"><span>Workspace URL</span><strong>{{ workspaceUrl() }}</strong></div>
               <div class="cred-row"><span>Username</span><strong>{{ username }}</strong></div>
               <div class="cred-row"><span>Password</span><strong>{{ password }}</strong></div>
             </div>
-            <p class="success-hint">Save these credentials — you'll need them to log in.</p>
-            <button class="btn btn-primary btn-lg" (click)="goToLogin()">
-              Sign In Now →
-            </button>
+            <p class="success-hint">Save these credentials — the tenant admin will use them to sign in.</p>
+            <div class="btn-row">
+              <button class="btn btn-ghost" (click)="router.navigate(['/tenancy-admin'])">
+                ← Tenancy Home
+              </button>
+              <button class="btn btn-primary btn-lg" (click)="configureNewTenant()">
+                Configure Tenant Features →
+              </button>
+            </div>
           </div>
         }
       </div>
@@ -364,10 +370,11 @@ export class SignupComponent {
   success = signal(false);
   baseDomain = signal(environment.baseDomain || "");
   workspaceUrl = signal("");
+  createdTenantId = signal("");
 
   private slugSubject = new Subject<string>();
 
-  constructor(private http: HttpClient, private router: Router) {
+  constructor(private http: HttpClient, public router: Router, private tenancyAdminSvc: TenancyAdminService) {
     this.http.get<{ baseDomain?: string }>(
       `${environment.apiUrl}/public/tenant-context?host=${encodeURIComponent(window.location.hostname)}`
     ).subscribe({
@@ -379,11 +386,7 @@ export class SignupComponent {
     // Debounced slug availability check
     this.slugSubject.pipe(
       debounceTime(400),
-      switchMap(slug =>
-        this.http.get<{ slug: string; available: boolean }>(
-          `${environment.apiUrl}/public/check-slug?slug=${encodeURIComponent(slug)}`
-        )
-      )
+      switchMap(slug => this.tenancyAdminSvc.checkSlug(slug))
     ).subscribe({
       next: res => {
         this.slug = res.slug;
@@ -442,7 +445,7 @@ export class SignupComponent {
   submit() {
     this.saving.set(true);
     this.error.set("");
-    this.http.post<{ workspaceUrl?: string; slug?: string }>(`${environment.apiUrl}/public/signup`, {
+    this.tenancyAdminSvc.createTenant({
       orgName:   this.orgName.trim(),
       orgSlug:   this.slug.trim(),
       firstName: this.firstName.trim(),
@@ -454,6 +457,7 @@ export class SignupComponent {
     }).subscribe({
       next: res => {
         this.saving.set(false);
+        this.createdTenantId.set(res.tenantId || "");
         const url = res.workspaceUrl || buildTenantWorkspaceUrl(this.slug, this.baseDomain(), "/login");
         this.workspaceUrl.set(url.startsWith("http") ? url : `${window.location.origin}${url}`);
         this.success.set(true);
@@ -465,12 +469,12 @@ export class SignupComponent {
     });
   }
 
-  goToLogin() {
-    const target = buildTenantWorkspaceUrl(this.slug, this.baseDomain(), "/login");
-    if (target.startsWith("http")) {
-      window.location.assign(target);
-      return;
+  configureNewTenant() {
+    const id = this.createdTenantId();
+    if (id) {
+      this.router.navigate(["/tenancy-admin/tenants", id]);
+    } else {
+      this.router.navigate(["/tenancy-admin/tenants"]);
     }
-    this.router.navigate(["/login"]);
   }
 }

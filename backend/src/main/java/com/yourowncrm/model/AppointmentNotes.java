@@ -32,6 +32,9 @@ public class AppointmentNotes {
     @Column(name = "products_used", columnDefinition = "TEXT") private String products;
     @Column(name = "therapist_initials", length = 10) private String therapistInitials;
 
+    @Column(name = "note_type", nullable = false, length = 64)
+    private String noteType = "SOAP";
+
     @Column(name = "created_by") private Long createdBy;
     @Column(name = "updated_by") private Long updatedBy;
     @Column(name = "created_at", insertable = false, updatable = false) private Instant createdAt;
@@ -69,6 +72,8 @@ public class AppointmentNotes {
     public void setProducts(String v) { this.products = v; }
     public String getTherapistInitials() { return therapistInitials; }
     public void setTherapistInitials(String v) { this.therapistInitials = v; }
+    public String getNoteType() { return noteType; }
+    public void setNoteType(String v) { this.noteType = v; }
     public Long getCreatedBy() { return createdBy; }
     public void setCreatedBy(Long v) { this.createdBy = v; }
     public Long getUpdatedBy() { return updatedBy; }

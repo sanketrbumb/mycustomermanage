@@ -13,6 +13,8 @@ import java.util.logging.Logger;
 @Component
 public class JwtTokenProvider {
     private static final Logger log = Logger.getLogger(JwtTokenProvider.class.getName());
+    public static final String TOKEN_TYPE_TENANT = "TENANT";
+    public static final String TOKEN_TYPE_TENANCY_ADMIN = "TENANCY_ADMIN";
 
     @Value("${app.jwt.secret}") private String jwtSecret;
     @Value("${app.jwt.expiration-ms}") private long jwtExpirationMs;
@@ -25,9 +27,24 @@ public class JwtTokenProvider {
     public String generateToken(Long userId, String username, String role, UUID tenantId) {
         return Jwts.builder()
             .subject(String.valueOf(userId))
+            .claim("tokenType", TOKEN_TYPE_TENANT)
             .claim("username", username)
             .claim("role", role)
             .claim("tenantId", tenantId.toString())
+            .id(UUID.randomUUID().toString())
+            .issuedAt(new Date())
+            .expiration(new Date(System.currentTimeMillis() + jwtExpirationMs))
+            .signWith(key())
+            .compact();
+    }
+
+    public String generateTenancyAdminToken(Long adminId, String username, boolean mustResetPassword) {
+        return Jwts.builder()
+            .subject(String.valueOf(adminId))
+            .claim("tokenType", TOKEN_TYPE_TENANCY_ADMIN)
+            .claim("username", username)
+            .claim("role", "TENANCY_ADMIN")
+            .claim("mustResetPassword", mustResetPassword)
             .id(UUID.randomUUID().toString())
             .issuedAt(new Date())
             .expiration(new Date(System.currentTimeMillis() + jwtExpirationMs))
@@ -53,6 +70,10 @@ public class JwtTokenProvider {
 
     public Long getUserId(String token) { return Long.valueOf(parseToken(token).getSubject()); }
     public String getUsername(String token) { return parseToken(token).get("username", String.class); }
+    public String getTokenType(String token) {
+        String type = parseToken(token).get("tokenType", String.class);
+        return type != null ? type : TOKEN_TYPE_TENANT;
+    }
     public UUID   getTenantId(String token)        { return UUID.fromString(parseToken(token).get("tenantId", String.class)); }
     public UUID getTokenId(String token) { return UUID.fromString(parseToken(token).getId()); }
     public Date getExpiration(String token) { return parseToken(token).getExpiration(); }

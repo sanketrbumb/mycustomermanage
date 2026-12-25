@@ -4,6 +4,31 @@ Format: [Version] — Date — Description
 
 ---
 
+## [1.4.0] — 2026-12-22 — Tenancy Admin Portal, Dynamic Customer Labels & Visit Notes Enhancements
+
+### Added
+- **Company-Only Tenancy Admin Portal** (`/tenancy-admin/login`, `/tenancy-admin/reset-password`, `/tenancy-admin`)
+  - Isolated `tenancy_admin_accounts`, `tenancy_admin_sessions`, and encrypted `tenancy_customer_profiles` tables (`V48__tenancy_admin_and_visit_note_types.sql`) inaccessible to tenants.
+  - Shared `CredentialEncryptionService` (Google Cloud KMS outside `dev`/`local`; AES-256-GCM locally) and `TenancyAdminSeeder` seeding initial `Adminbusaal` credentials with enforced password reset on first login.
+  - Dedicated `TENANCY_ADMIN` JWT flow (`JwtTokenProvider`, `JwtAuthenticationFilter`, `TenancyAdminAuthController`, `TenancyAdminAuthService`, `TenancyAdminService` frontend guard/interceptor).
+  - Home page choosing between **Select Existing Tenant** and **Create New Tenant** (reusing the 3-step `SignupComponent` wizard internally), plus Tenant Management page (`/tenancy-admin/tenants/:tenantId`) for CRM enablement, encrypted customer details, `ADD_TIPS` + tip charge code, SMS settings (`smsEnabled`, E.164 phone number, encrypted Telnyx API key), and `Visit Note Type` (`visit_note_types` catalog with `SOAP` default).
+- **Patient Clinical Snapshot & Past Visit Loading on Visit Notes**
+  - `GET /api/appointments/customer/{customerId}/clinical-summary` endpoint aggregating deduplicated past allergies and **Summary from Last Visit** (Patient Complaint, Assessment, Treatment Plan).
+  - Sticky 30%-width right panel in `VisitNotesPageComponent` displaying patient-specific allergies and last visit summary exclusive of the active past/present note.
+  - Unsaved changes confirmation dialog (**Save**, **Don't Save**, **Cancel**) on route navigation (`canDeactivate`), Visit Date dropdown switching, and browser unload (`beforeunload`).
+
+### Changed
+- **Public Trial Signup Hidden**: Redirected `/signup` to `/login` and removed public `/api/public/signup` and `/api/public/check-slug` endpoints.
+- **Settings Consolidation**: Moved `Enable Tips (ADD_TIPS)` out of CRM Payment Settings and moved `SMS Settings` out of CRM Settings into the Tenancy Admin Tenant Management page (blocking tenant self-service edits with `403`).
+- **Dynamic Customer Labels**: Updated `CustomerListComponent` and `NavLabelService` (`singularLabel`, `ensureLoaded`, `clear`) so the customer list and details modal honor the `/admin/customers` menu label setting instead of hardcoding `Patients` / `Patient`.
+- **Visit Notes UI**: Removed `Back to Schedule`, `Visit Notes`, `SOAP Note`, and `Appt #` labels from the header; compressed spacing below the CRM header and collapsed the Visit Notes header to one line with patient picture, Name, DOB, Gender, and top-right **Visit Date** dropdown (alerting `"Loading Past Visit Note"` before loading past notes); enlarged/bolded `Subjective`, `Objective`, `Assessment`, `Plan`, and `Charges` labels (`18px`/`800`); kept every field on its own line; and fixed **Cancel**, **Save Notes**, and **Save** in an always-visible bottom footer.
+
+### Fixed
+- Added `<base href="/">` in `frontend/src/index.html` so multi-segment routes such as `/tenancy-admin/login` resolve `main.js` and `styles.css` from `/` rather than relative subpaths.
+- Enforced `tenant.isActive()` checks on tenant login (`UserServiceImpl`) and active JWT requests (`JwtAuthenticationFilter`), and updated `TelnyxSmsService` to decrypt `LOCAL_AES_GCM` tenant SMS keys locally.
+
+---
+
 ## [1.3.0] — 2026-06-10 — Billing Module
 
 ### Added

@@ -1,4 +1,4 @@
-import { Component, computed, signal } from "@angular/core";
+import { Component, OnInit, computed, signal } from "@angular/core";
 import { Router, RouterLink, RouterLinkActive, RouterOutlet, NavigationEnd } from "@angular/router";
 import { CommonModule } from "@angular/common";
 import { filter } from "rxjs/operators";
@@ -48,7 +48,7 @@ interface NavGroup { label: string; items: NavItem[]; permissions?: string[]; }
         </nav>
 
         <!-- ══ MAIN CONTENT ══════════════════════════════════════ -->
-        <main class="main">
+        <main class="main" [class.main-compact]="isVisitNotes()">
           <router-outlet/>
         </main>
 
@@ -124,9 +124,10 @@ interface NavGroup { label: string; items: NavItem[]; permissions?: string[]; }
 
     /* Main */
     .main { flex: 1; overflow-y: auto; padding: 24px; min-height: 0; }
+    .main.main-compact { padding: 4px 14px 8px; }
   `]
 })
-export class ShellComponent {
+export class ShellComponent implements OnInit {
   // DEFAULT_NAV defines the built-in structure: group, icon, label, route, permissions.
   // NavLabelService overrides label/icon per-tenant; the shell calls nav.label(route, default)
   // so every item dynamically reflects the tenant's customisation.
@@ -184,5 +185,18 @@ export class ShellComponent {
     return name.split(" ").map((p: string) => p[0]).join("").toUpperCase().slice(0, 2);
   });
 
-  constructor(public auth: AuthService, private router: Router, public nav: NavLabelService) {}
+  isVisitNotes = signal(false);
+
+  constructor(public auth: AuthService, private router: Router, public nav: NavLabelService) {
+    this.isVisitNotes.set(this.router.url.includes("/visit-notes"));
+    this.router.events
+      .pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd))
+      .subscribe(e => this.isVisitNotes.set(e.urlAfterRedirects.includes("/visit-notes")));
+  }
+
+  ngOnInit() {
+    if (this.auth.isLoggedIn()) {
+      this.nav.ensureLoaded().subscribe();
+    }
+  }
 }

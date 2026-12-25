@@ -18,6 +18,7 @@ import com.yourowncrm.model.CustomerPicture;
 import com.yourowncrm.repository.CustomerPictureRepository;
 import com.yourowncrm.service.impl.AuditLogService;
 import com.yourowncrm.service.impl.TenantEmailSettingsService;
+import com.yourowncrm.service.impl.TenantSmsSettingsService;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.UUID;
@@ -37,12 +38,21 @@ public class CustomerController {
     private final JwtTokenProvider   jwtProvider;
     private final AuditLogService    auditLogService;
     private final TenantEmailSettingsService tenantEmailSettings;
+    private final TenantSmsSettingsService tenantSmsSettings;
 
     public CustomerController(CustomerRepository repo,
                               CustomerPictureRepository pictureRepo,
                               JwtTokenProvider jwtProvider,
                               AuditLogService auditLogService) {
-        this(repo, pictureRepo, jwtProvider, auditLogService, null);
+        this(repo, pictureRepo, jwtProvider, auditLogService, null, null);
+    }
+
+    public CustomerController(CustomerRepository repo,
+                              CustomerPictureRepository pictureRepo,
+                              JwtTokenProvider jwtProvider,
+                              AuditLogService auditLogService,
+                              TenantEmailSettingsService tenantEmailSettings) {
+        this(repo, pictureRepo, jwtProvider, auditLogService, tenantEmailSettings, null);
     }
 
     @Autowired
@@ -50,19 +60,23 @@ public class CustomerController {
                               CustomerPictureRepository pictureRepo,
                               JwtTokenProvider jwtProvider,
                               AuditLogService auditLogService,
-                              TenantEmailSettingsService tenantEmailSettings) {
+                              TenantEmailSettingsService tenantEmailSettings,
+                              TenantSmsSettingsService tenantSmsSettings) {
         this.repo                = repo;
         this.pictureRepo         = pictureRepo;
         this.jwtProvider         = jwtProvider;
         this.auditLogService     = auditLogService;
         this.tenantEmailSettings = tenantEmailSettings;
+        this.tenantSmsSettings   = tenantSmsSettings;
     }
 
     @GetMapping("/reminder-settings")
     @PreAuthorize("hasAnyAuthority('CUSTOMER_VIEW','CUSTOMER_CREATE','CUSTOMER_EDIT')")
     public Map<String, Object> getReminderSettings(@RequestHeader("Authorization") String t) {
-        boolean emailEnabled = tenantEmailSettings != null && tenantEmailSettings.isEnabled(tid(t));
-        return Map.of("emailEnabled", emailEnabled);
+        UUID tenantId = tid(t);
+        boolean emailEnabled = tenantEmailSettings != null && tenantEmailSettings.isEnabled(tenantId);
+        boolean smsEnabled = tenantSmsSettings != null && tenantSmsSettings.isEnabled(tenantId);
+        return Map.of("emailEnabled", emailEnabled, "smsEnabled", smsEnabled);
     }
 
     @GetMapping
@@ -91,7 +105,7 @@ public class CustomerController {
             @Valid @RequestBody CustomerUpdateRequest req) {
         UUID tenantId = tid(t);
         Long userId = jwtProvider.getUserId(t.substring(7));
-        validateReminderOptIn(tenantId, req, false);
+        validateReminderOptIn(tenantId, req, false, false);
         Customer customer = new Customer();
         customer.setTenantId(tenantId);
         applyBusinessFields(customer, req);
@@ -113,7 +127,7 @@ public class CustomerController {
         UUID tenantId = tid(t);
         Customer existing = repo.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Customer", id));
-        validateReminderOptIn(tenantId, req, existing.isOptInEmail());
+        validateReminderOptIn(tenantId, req, existing.isOptInEmail(), existing.isOptInSms());
 
         Long userId = jwtProvider.getUserId(t.substring(7));
         boolean targetActive = req.getActive() != null ? req.getActive() : existing.isActive();
@@ -225,7 +239,7 @@ public class CustomerController {
     }
 
     @GetMapping("/{id}/picture")
-    @PreAuthorize("hasAuthority('CUSTOMER_VIEW')")
+    @PreAuthorize("hasAnyAuthority('CUSTOMER_VIEW','SCHEDULE_VIEW','APPOINTMENT_VIEW_ANY','APPOINTMENT_VIEW_OWN')")
     public ResponseEntity<Map<String, String>> getPicture(
             @RequestHeader("Authorization") String t,
             @PathVariable Long id) {
@@ -263,13 +277,25 @@ public class CustomerController {
         return ResponseEntity.ok().build();
     }
 
-    private void validateReminderOptIn(UUID tenantId, CustomerUpdateRequest req, boolean alreadyOptedIn) {
-        if (!req.isOptInEmail()) return;
-        if (tenantEmailSettings != null && !alreadyOptedIn && !tenantEmailSettings.isEnabled(tenantId)) {
-            throw new BusinessException("Email reminders are not enabled under Settings -> Email Notifications.");
+    private void validateReminderOptIn(UUID tenantId,
+                                       CustomerUpdateRequest req,
+                                       boolean alreadyEmailOptedIn,
+                                       boolean alreadySmsOptedIn) {
+        if (req.isOptInEmail()) {
+            if (tenantEmailSettings != null && !alreadyEmailOptedIn && !tenantEmailSettings.isEnabled(tenantId)) {
+                throw new BusinessException("Email reminders are not enabled under Settings -> Email Notifications.");
+            }
+            if (req.getEmail() == null || req.getEmail().trim().isEmpty()) {
+                throw new BusinessException("Email address is required when opting in to email reminders.");
+            }
         }
-        if (req.getEmail() == null || req.getEmail().trim().isEmpty()) {
-            throw new BusinessException("Email address is required when opting in to email reminders.");
+        if (req.isOptInSms()) {
+            if (tenantSmsSettings != null && !alreadySmsOptedIn && !tenantSmsSettings.isEnabled(tenantId)) {
+                throw new BusinessException("SMS notifications are not enabled under Settings -> SMS Notifications.");
+            }
+            if (req.getPhone() == null || req.getPhone().trim().isEmpty()) {
+                throw new BusinessException("Phone number is required when opting in to SMS reminders.");
+            }
         }
     }
 

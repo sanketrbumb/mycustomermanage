@@ -76,6 +76,11 @@ public class UserServiceImpl implements UserService {
                         usernameInput, tenantSlug);
                 return new BusinessException("Organisation not found: " + req.getTenantSlug());
             });
+        if (!tenant.isActive()) {
+            AUDIT.warn("LOGIN_FAILED user={} tenant={} reason=tenant_disabled",
+                    usernameInput, tenantSlug);
+            throw new BusinessException("This organization's CRM access is currently disabled.");
+        }
         var user = userRepo.findByTenantIdAndUsernameIgnoreCase(tenant.getId(), usernameInput)
             .orElseThrow(() -> {
                 AUDIT.warn("LOGIN_FAILED user={} tenant={} reason=user_not_found",

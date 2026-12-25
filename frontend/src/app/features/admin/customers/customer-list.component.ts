@@ -1,10 +1,12 @@
-import { Component, OnInit, signal } from "@angular/core";
+import { Component, OnInit, computed, signal } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule, ReactiveFormsModule, FormBuilder, Validators } from "@angular/forms";
 import { MatSnackBar, MatSnackBarModule } from "@angular/material/snack-bar";
 import { MatDialog, MatDialogModule } from "@angular/material/dialog";
 import { HttpClient } from "@angular/common/http";
 import { AdminService } from "../../../core/services/admin.service";
+import { AuthService } from "../../../core/services/auth.service";
+import { NavLabelService } from "../../../core/services/nav-label.service";
 import { Customer, Location, SupportedLanguage } from "../../../shared/models/admin.model";
 import { AllVisitsDialogComponent, AuditLogsDialogComponent } from "../../schedule/appointment-dialog.component";
 import { localDateStr } from "../../../shared/utils/date.utils";
@@ -19,10 +21,10 @@ import { environment } from "../../../../environments/environment";
     <div>
       <div class="page-header">
         <div>
-          <div class="page-title">Customers</div>
-          <div class="page-subtitle">Client profiles and history</div>
+          <div class="page-title">{{ customerPluralLabel() }}</div>
+          <div class="page-subtitle">{{ customerSingularLabel() }} profiles and history</div>
         </div>
-        <button class="btn btn-primary" (click)="openModal()">+ Add Customer</button>
+        <button class="btn btn-primary" (click)="openModal()">+ Add {{ customerSingularLabel() }}</button>
       </div>
 
       <div class="filters">
@@ -61,7 +63,7 @@ import { environment } from "../../../../environments/environment";
             @if (!customers().length) {
               <tr>
                 <td colspan="7" style="text-align:center;padding:32px;color:var(--ink-light);">
-                  No customers found.
+                  No {{ customerPluralLabel().toLowerCase() }} found.
                 </td>
               </tr>
             }
@@ -118,7 +120,7 @@ import { environment } from "../../../../environments/environment";
               <div class="sidebar-section-label">Status</div>
               <div class="status-card status-active">
                 <span class="status-icon">✓</span>
-                <span>{{ form.get("active")?.value ? "Active Patient" : "Inactive Patient" }}</span>
+                <span>{{ form.get("active")?.value ? "Active " + customerSingularLabel() : "Inactive " + customerSingularLabel() }}</span>
               </div>
               @if (form.get("consentOnFile")?.value) {
                 <div class="status-card status-info">
@@ -184,7 +186,7 @@ import { environment } from "../../../../environments/environment";
             <div class="patient-header">
               <div>
                 <div class="patient-header-title">
-                  {{ editing() ? "Edit Patient Record" : "New Patient" }}
+                  {{ editing() ? "Edit " + customerSingularLabel() + " Record" : "New " + customerSingularLabel() }}
                 </div>
                 <div class="patient-header-sub">Record Edit Mode</div>
               </div>
@@ -280,21 +282,46 @@ import { environment } from "../../../../environments/environment";
                       <div style="font-size: 11px; font-weight: 700; color: #003d9b; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.05em;">
                         Appointment Reminders
                       </div>
-                      <div style="display: flex; gap: 16px; flex-wrap: wrap; align-items: center;">
-                        <label class="checkbox-label" [style.opacity]="emailRemindersEnabled() ? '1' : '0.6'"
-                               [style.cursor]="emailRemindersEnabled() ? 'pointer' : 'not-allowed'"
-                               style="display: flex; align-items: center; gap: 6px; font-size: 13px;">
-                          <input type="checkbox" formControlName="optInEmail" />
-                          <span>Opt in to Email Reminders</span>
-                        </label>
-                        @if (!emailRemindersEnabled()) {
-                          <span style="font-size: 11px; color: var(--ink-light);">
-                            (Enable Email Notifications under Settings → Email to activate)
-                          </span>
-                        }
+                      <div style="display: flex; flex-direction: column; gap: 10px;">
+                        <div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: center;">
+                          <label class="checkbox-label" [style.opacity]="emailRemindersEnabled() ? '1' : '0.6'"
+                                 [style.cursor]="emailRemindersEnabled() ? 'pointer' : 'not-allowed'"
+                                 style="display: flex; align-items: center; gap: 6px; font-size: 13px;">
+                            <input type="checkbox" formControlName="optInEmail" />
+                            <span>Opt in to Email Reminders</span>
+                          </label>
+                          @if (!emailRemindersEnabled()) {
+                            <span style="font-size: 11px; color: var(--ink-light);">
+                              (Enable Email Notifications under Settings → Email to activate)
+                            </span>
+                          }
+                        </div>
+
+                        <div>
+                          <div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: center;">
+                            <label class="checkbox-label" [style.opacity]="smsRemindersEnabled() ? '1' : '0.6'"
+                                   [style.cursor]="smsRemindersEnabled() ? 'pointer' : 'not-allowed'"
+                                   style="display: flex; align-items: center; gap: 6px; font-size: 13px;">
+                              <input type="checkbox" formControlName="optInSms" />
+                              <span>Opt in to SMS Reminders</span>
+                            </label>
+                            @if (!smsRemindersEnabled()) {
+                              <span style="font-size: 11px; color: var(--ink-light);">
+                                (Enable SMS Notifications under Settings → SMS to activate)
+                              </span>
+                            }
+                          </div>
+                          <div style="margin-top: 6px; margin-left: 22px; font-size: 11.5px; line-height: 1.45; color: var(--ink-light); background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px;">
+                            By checking this box, the {{ customerSingularLabel().toLowerCase() }} consents to receive automated appointment reminder SMS text messages from
+                            <strong>{{ businessName() }}</strong> at the phone number provided above. Message frequency may vary.
+                            Message and data rates may apply. Consent is not a condition of purchase or service.
+                            Reply <strong>STOP</strong> to opt out at any time or <strong>HELP</strong> for help.
+                            Mobile opt-in data and phone numbers will not be shared with third parties or affiliates for marketing or promotional purposes.
+                          </div>
+                        </div>
                       </div>
 
-                      @if (form.get('optInEmail')?.value) {
+                      @if (form.get('optInEmail')?.value || form.get('optInSms')?.value) {
                         <div class="form-group" style="margin-top: 12px; width: 200px;">
                           <label class="form-label">Reminder Language</label>
                           <select class="form-control" formControlName="preferredLanguage">
@@ -363,7 +390,7 @@ import { environment } from "../../../../environments/environment";
                     </div>
                     <div class="legal-item">
                       <div>
-                        <div class="legal-label">Active Patient</div>
+                        <div class="legal-label">Active {{ customerSingularLabel() }}</div>
                         <div class="legal-sub">Deactivate to hide from scheduling</div>
                       </div>
                       <label class="toggle">
@@ -397,7 +424,7 @@ import { environment } from "../../../../environments/environment";
       <div class="crm-overlay" style="z-index: 2000; display: flex; align-items: center; justify-content: center;">
         <div class="patient-modal" style="width: 360px; height: auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; align-items: center; background: #fff; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.3);" (click)="$event.stopPropagation()">
           <div style="width: 100%; display: flex; justify-content: space-between; align-items: center;">
-            <span style="font-family: var(--font-display); font-size: 16px; font-weight: 700; color: #051a3e;">Capture Customer Photo</span>
+            <span style="font-family: var(--font-display); font-size: 16px; font-weight: 700; color: #051a3e;">Capture {{ customerSingularLabel() }} Photo</span>
             <button type="button" class="close-btn" (click)="stopCamera()" style="border: none; background: none; font-size: 18px; cursor: pointer;">✕</button>
           </div>
           
@@ -590,88 +617,111 @@ import { environment } from "../../../../environments/environment";
 })
 export class CustomerListComponent implements OnInit {
   customers = signal<Customer[]>([]);
-  states    = signal<{code:string; name:string; country:string}[]>([]);
+  customerPluralLabel = computed(() =>
+    this.navLabels.label("/admin/customers", "Customers").trim() || "Customers"
+  );
+  customerSingularLabel = computed(() =>
+    this.navLabels.singularLabel("/admin/customers", "Customers")
+  );
+  states = signal<{ code: string; name: string; country: string }[]>([]);
   languages = signal<SupportedLanguage[]>([]);
   emailRemindersEnabled = signal(false);
-  today     = localDateStr();
-  search    = "";
+  smsRemindersEnabled = signal(false);
+  today = localDateStr();
+  search = "";
   showModal = signal(false);
-  editing   = signal(false);
-  saving    = signal(false);
-  error     = signal("");
+  editing = signal(false);
+  saving = signal(false);
+  error = signal("");
   selected: Customer | null = null;
 
   customerPicture = signal<string | null>(null);
-  pictureChanged  = false;
-  showCamera      = signal(false);
+  pictureChanged = false;
+  showCamera = signal(false);
   stream: MediaStream | null = null;
 
   form = this.fb.group({
-    firstName:        ["", Validators.required],
-    middleName:       [""],
-    lastName:         ["", Validators.required],
-    preferredName:    [""],
-    dob:              [null as string | null],
-    gender:           ["Female"],
-    phone:            ["", Validators.required],
-    email:            [""],
-    address1:         [""],
-    address2:         [""],
-    city:             [""],
-    state:            [""],
-    zip:              [""],
-    membershipType:   ["None"],
-    referralSource:   [""],
+    firstName: ["", Validators.required],
+    middleName: [""],
+    lastName: ["", Validators.required],
+    preferredName: [""],
+    dob: [null as string | null],
+    gender: ["Female"],
+    phone: ["", Validators.required],
+    email: [""],
+    address1: [""],
+    address2: [""],
+    city: [""],
+    state: [""],
+    zip: [""],
+    membershipType: ["None"],
+    referralSource: [""],
     emergencyContact: [""],
-    emergencyPhone:   [""],
-    allergies:        [""],
-    consentOnFile:    [false],
-    optInEmail:       [false],
-    optInSms:         [false],
+    emergencyPhone: [""],
+    allergies: [""],
+    consentOnFile: [false],
+    optInEmail: [false],
+    optInSms: [false],
     preferredLanguage: ["en"],
-    active:           [true],
+    active: [true],
   });
 
   constructor(
     private adminSvc: AdminService,
+    private auth: AuthService,
+    private navLabels: NavLabelService,
     private fb: FormBuilder,
     private snack: MatSnackBar,
     private dialog: MatDialog,
     private http: HttpClient
-  ) {}
+  ) { }
 
   ngOnInit() {
+    this.navLabels.ensureLoaded().subscribe();
     this.doSearch();
     this.loadStates();
     this.adminSvc.getSupportedLanguages().subscribe(langs => this.languages.set(langs));
-    this.loadEmailReminderSetting();
+    this.loadReminderSettings();
   }
 
-  private loadEmailReminderSetting() {
-    this.http.get<{ emailEnabled: boolean }>(`${environment.apiUrl}/customers/reminder-settings`).subscribe({
+  private loadReminderSettings() {
+    this.http.get<{ emailEnabled: boolean; smsEnabled?: boolean }>(`${environment.apiUrl}/customers/reminder-settings`).subscribe({
       next: res => {
-        const enabled = res?.emailEnabled === true;
-        this.emailRemindersEnabled.set(enabled);
-        const ctrl = this.form.get("optInEmail");
-        if (enabled) ctrl?.enable({ emitEvent: false });
-        else ctrl?.disable({ emitEvent: false });
+        const emailEnabled = res?.emailEnabled === true;
+        const smsEnabled = res?.smsEnabled === true;
+        this.emailRemindersEnabled.set(emailEnabled);
+        this.smsRemindersEnabled.set(smsEnabled);
+        this.setControlEnabled("optInEmail", emailEnabled);
+        this.setControlEnabled("optInSms", smsEnabled);
       },
       error: () => {
         this.emailRemindersEnabled.set(false);
-        this.form.get("optInEmail")?.disable({ emitEvent: false });
+        this.smsRemindersEnabled.set(false);
+        this.setControlEnabled("optInEmail", false);
+        this.setControlEnabled("optInSms", false);
       }
     });
   }
 
+  private setControlEnabled(controlName: string, enabled: boolean) {
+    const ctrl = this.form.get(controlName);
+    if (enabled) ctrl?.enable({ emitEvent: false });
+    else ctrl?.disable({ emitEvent: false });
+  }
+
+  businessName(): string {
+    return this.auth.currentUser()?.practiceName?.trim() || "this business";
+  }
+
   loadStates(country = "US") {
-    this.http.get<{code:string; name:string; country:string}[]>(
+    this.http.get<{ code: string; name: string; country: string }[]>(
       `${environment.apiUrl}/states?country=${country}`
     ).subscribe(s => this.states.set(s));
   }
 
   avatarInitials(): string {
     const f = this.form.get("firstName")?.value ?? "";
-    const l = this.form.get("lastName")?.value  ?? "";
+    const l = this.form.get("lastName")?.value ?? "";
     return ((f[0] ?? "") + (l[0] ?? "")).toUpperCase() || "?";
   }
 
@@ -680,7 +730,7 @@ export class CustomerListComponent implements OnInit {
   }
 
   openModal(c?: Customer) {
-    this.loadEmailReminderSetting();
+    this.loadReminderSettings();
     this.editing.set(!!c);
     this.error.set("");
     this.selected = c ?? null;
@@ -688,29 +738,29 @@ export class CustomerListComponent implements OnInit {
     this.pictureChanged = false;
     if (c) {
       this.form.patchValue({
-        firstName:        c.firstName,
-        middleName:       c.middleName ?? "",
-        lastName:         c.lastName,
-        preferredName:    c.preferredName ?? "",
-        dob:              c.dob ?? null,
-        gender:           c.gender ?? "Female",
-        phone:            c.phone ?? "",
-        email:            c.email ?? "",
-        address1:         c.address1 ?? "",
-        address2:         c.address2 ?? "",
-        city:             c.city ?? "",
-        state:            c.state ?? "",
-        zip:              c.zip ?? "",
-        membershipType:   c.membershipType ?? "None",
-        referralSource:   c.referralSource ?? "",
+        firstName: c.firstName,
+        middleName: c.middleName ?? "",
+        lastName: c.lastName,
+        preferredName: c.preferredName ?? "",
+        dob: c.dob ?? null,
+        gender: c.gender ?? "Female",
+        phone: c.phone ?? "",
+        email: c.email ?? "",
+        address1: c.address1 ?? "",
+        address2: c.address2 ?? "",
+        city: c.city ?? "",
+        state: c.state ?? "",
+        zip: c.zip ?? "",
+        membershipType: c.membershipType ?? "None",
+        referralSource: c.referralSource ?? "",
         emergencyContact: c.emergencyContact ?? "",
-        emergencyPhone:   c.emergencyPhone ?? "",
-        allergies:        c.allergies ?? "",
-        consentOnFile:    c.consentOnFile,
-        optInEmail:       c.optInEmail ?? false,
-        optInSms:         c.optInSms ?? false,
+        emergencyPhone: c.emergencyPhone ?? "",
+        allergies: c.allergies ?? "",
+        consentOnFile: c.consentOnFile,
+        optInEmail: c.optInEmail ?? false,
+        optInSms: c.optInSms ?? false,
         preferredLanguage: c.preferredLanguage ?? "en",
-        active:           c.active,
+        active: c.active,
       });
       this.adminSvc.getCustomerPicture(c.id).subscribe({
         next: res => this.customerPicture.set(res.pictureData),
@@ -732,9 +782,9 @@ export class CustomerListComponent implements OnInit {
       width: "860px",
       maxHeight: "90vh",
       data: {
-        customerId:       this.selected.id,
+        customerId: this.selected.id,
         customerFullName: `${this.selected.firstName} ${this.selected.lastName}`,
-        currentApptId:    null,
+        currentApptId: null,
       }
     });
   }
@@ -747,7 +797,7 @@ export class CustomerListComponent implements OnInit {
       data: {
         entityType: "CUSTOMER",
         entityId: this.selected.id,
-        title: `Patient Audit Log — ${this.selected.firstName} ${this.selected.lastName}`,
+        title: `${this.customerSingularLabel()} Audit Log — ${this.selected.firstName} ${this.selected.lastName}`,
       }
     });
   }
@@ -763,17 +813,17 @@ export class CustomerListComponent implements OnInit {
       navigator.mediaDevices.getUserMedia({
         video: { width: 320, height: 240, facingMode: "user" }
       })
-      .then(s => {
-        this.stream = s;
-        const video = document.querySelector('video');
-        if (video) {
-          video.srcObject = s;
-        }
-      })
-      .catch(err => {
-        this.snack.open("Could not access camera: " + err.message, "×", { duration: 3000 });
-        this.showCamera.set(false);
-      });
+        .then(s => {
+          this.stream = s;
+          const video = document.querySelector('video');
+          if (video) {
+            video.srcObject = s;
+          }
+        })
+        .catch(err => {
+          this.snack.open("Could not access camera: " + err.message, "×", { duration: 3000 });
+          this.showCamera.set(false);
+        });
     }, 100);
   }
 
@@ -799,7 +849,7 @@ export class CustomerListComponent implements OnInit {
         const sx = (vWidth - size) / 2;
         const sy = (vHeight - size) / 2;
         ctx.drawImage(video, sx, sy, size, size, 0, 0, 300, 300);
-        
+
         const dataUrl = canvas.toDataURL('image/jpeg', 0.75);
         this.customerPicture.set(dataUrl);
         this.pictureChanged = true;
@@ -821,6 +871,11 @@ export class CustomerListComponent implements OnInit {
       this.error.set("Email address is required when opting in to email reminders.");
       return;
     }
+    if (val.optInSms && !(val.phone ?? "").trim()) {
+      this.form.get("phone")?.markAsTouched();
+      this.error.set("Phone number is required when opting in to SMS reminders.");
+      return;
+    }
     this.saving.set(true);
     this.error.set("");
     const req = this.editing()
@@ -833,18 +888,18 @@ export class CustomerListComponent implements OnInit {
             next: () => {
               this.saving.set(false);
               this.closeModal();
-              this.snack.open("Customer saved.", "×", { duration: 3000 });
+              this.snack.open(`${this.customerSingularLabel()} saved.`, "×", { duration: 3000 });
               this.doSearch();
             },
             error: e => {
               this.saving.set(false);
-              this.error.set("Customer saved, but failed to upload photo: " + (e.error?.message ?? ""));
+              this.error.set(`${this.customerSingularLabel()} saved, but failed to upload photo: ` + (e.error?.message ?? ""));
             }
           });
         } else {
           this.saving.set(false);
           this.closeModal();
-          this.snack.open("Customer saved.", "×", { duration: 3000 });
+          this.snack.open(`${this.customerSingularLabel()} saved.`, "×", { duration: 3000 });
           this.doSearch();
         }
       },

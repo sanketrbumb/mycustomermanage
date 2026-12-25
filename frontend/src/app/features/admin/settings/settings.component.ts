@@ -54,9 +54,6 @@ const NAV_DEFAULTS = [
             🏷️ Menu Labels
           </button>
         }
-        <button class="tab-btn" [class.active]="tab() === 'providers'" (click)="openProvidersTab()">
-          💬 SMS Settings
-        </button>
         <button class="tab-btn" [class.active]="tab() === 'email'" (click)="openEmailSettingsTab()">
           📧 Email Notifications
         </button>
@@ -208,39 +205,6 @@ const NAV_DEFAULTS = [
               </button>
             </div>
             <div style="margin-top:22px;border-top:1px solid var(--stone-mid);padding-top:20px;">
-              <h4 class="sect" style="margin:0 0 10px;">✨ Tenancy Features</h4>
-              <div style="padding:16px;background:var(--stone);border-radius:var(--radius);">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
-                  <div>
-                    <div style="font-weight:600;font-size:14px;">Add Tips in Payment (<code>ADD_TIPS</code>)</div>
-                    <div style="font-size:12px;color:var(--ink-light);margin-top:4px;">Show a Tips field on payment screens, include tips in Stripe/manual payments and invoice totals, and exclude tips from service discounts.</div>
-                  </div>
-                  <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
-                    <input type="checkbox" [ngModel]="addTipsDraft()" (ngModelChange)="setAddTipsDraft($event)"/>
-                    {{ addTipsDraft() ? 'Enabled' : 'Disabled' }}
-                  </label>
-                </div>
-                <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--stone-mid);display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
-                  <div>
-                    <div style="font-weight:600;font-size:13px;">Charge Code for Tips</div>
-                    <div style="font-size:12px;color:var(--ink-light);margin-top:2px;">Charge code populated on the invoice Tips line item (falls back to <code>TIP</code> when unset).</div>
-                  </div>
-                  <select class="form-control" style="width:280px;max-width:100%;font-size:13px;"
-                          [ngModel]="tipChargeCodeIdDraft()" (ngModelChange)="setTipChargeCodeDraft($event)">
-                    <option [ngValue]="null">— Default (TIP) —</option>
-                    @for (cc of chargeCodes(); track cc.id) {
-                      <option [ngValue]="cc.id">{{ cc.code }} — {{ cc.description }}</option>
-                    }
-                  </select>
-                </div>
-              </div>
-              <div style="display:flex;justify-content:flex-end;margin-top:10px;">
-                <button class="btn btn-primary" (click)="saveAddTipsFeature()" [disabled]="!addTipsDirty() || savingAddTips()">
-                  {{ savingAddTips() ? 'Saving…' : 'Save Feature Setting' }}
-                </button>
-              </div>
-            </div>
-            <div style="margin-top:22px;border-top:1px solid var(--stone-mid);padding-top:20px;">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
                 <div>
                   <h4 class="sect" style="margin:0 0 5px;">Stripe credentials</h4>
@@ -308,42 +272,6 @@ const NAV_DEFAULTS = [
             </div>
           </div>
         }
-      }
-
-      <!-- ── Tab: Tenant SMS subscription settings ───────────────────────── -->
-      @if (tab() === 'providers') {
-        <div class="card" style="padding:24px;margin-top:16px;">
-          <h4 class="sect">💬 SMS Notifications</h4>
-          @if (!smsSettingsLoaded()) {
-            <div style="padding:24px;text-align:center;color:var(--ink-light);">Loading SMS settings…</div>
-          } @else {
-            <div style="padding:16px;background:var(--stone);border-radius:var(--radius);margin-bottom:16px;">
-              <label class="checkbox-label" style="display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;cursor:pointer;">
-                <input type="checkbox" [ngModel]="smsEnabledDraft()" (ngModelChange)="smsEnabledDraft.set($event)" [disabled]="savingSmsSettings()"/>
-                <span>Enable SMS notification service</span>
-              </label>
-              <p style="font-size:12px;color:var(--ink-light);margin:8px 0 0 26px;">
-                Messages are sent through the centrally managed Your Own CRM Telnyx account. Your business does not need its own Telnyx account or API key.
-              </p>
-            </div>
-            <div class="g2">
-              <div class="form-group">
-                <label class="form-label">Assigned business phone number</label>
-                <input class="form-control" [value]="smsSenderNumber() || 'Not assigned yet'" readonly/>
-              </div>
-              <div class="form-group">
-                <label class="form-label">Included monthly SMS allowance</label>
-                <input class="form-control" value="500 SMS segments per month" readonly/>
-              </div>
-            </div>
-            <p style="font-size:12px;color:var(--ink-light);margin:8px 0 16px;">The allowance resets monthly. Individual message usage and provider costs are not displayed here. Long messages may count as multiple SMS segments.</p>
-            <div style="display:flex;justify-content:flex-end;">
-              <button class="btn btn-primary" (click)="saveSmsProvider()" [disabled]="smsEnabledDraft() === smsEnabled() || savingSmsSettings()">
-                {{ savingSmsSettings() ? 'Saving…' : 'Save SMS Settings' }}
-              </button>
-            </div>
-          }
-        </div>
       }
 
       <!-- ── Tab: Email Notifications ───────────────────────────────────── -->
@@ -612,7 +540,7 @@ const NAV_DEFAULTS = [
   `]
 })
 export class SettingsComponent implements OnInit {
-  tab = signal<'general' | 'security' | 'menus' | 'providers' | 'email' | 'emailTemplates' | 'payments'>('general');
+  tab = signal<'general' | 'security' | 'menus' | 'email' | 'emailTemplates' | 'payments'>('general');
 
   // General
   practiceName       = "Your Own CRM";
@@ -645,13 +573,6 @@ export class SettingsComponent implements OnInit {
   stripeEnabledDraft = signal(false);
   stripeSettingsDirty = signal(false);
   savingStripeSettings = signal(false);
-  addTipsEnabled = signal(false);
-  addTipsDraft = signal(false);
-  tipChargeCodeId = signal<number | null>(null);
-  tipChargeCodeIdDraft = signal<number | null>(null);
-  chargeCodes = signal<ChargeCode[]>([]);
-  addTipsDirty = signal(false);
-  savingAddTips = signal(false);
   connectingStripe = signal(false);
   loadingStripeStatus = signal(false);
   stripeConnected = signal(false);
@@ -671,11 +592,7 @@ export class SettingsComponent implements OnInit {
   stripeTenantId = signal<string | null>(null);
   stripeWebhookEndpoint = () => `${environment.apiUrl}/stripe/webhook/${this.stripeTenantId() ?? 'TENANT_ID'}`;
   smsEnabled = signal(false);
-  smsEnabledDraft = signal(false);
   smsSettingsLoaded = signal(false);
-  smsSenderNumber = signal('');
-  smsMonthlyLimit = signal(500);
-  savingSmsSettings = signal(false);
 
   // Reminder Templates
   templates = signal<ReminderTemplate[]>([]);
@@ -712,6 +629,7 @@ export class SettingsComponent implements OnInit {
 
   ngOnInit() {
     this.load();
+    this.loadSmsStatusForTemplates();
     this.route.queryParamMap.subscribe(params => {
       if (params.get('tab') === 'payments' || params.has('stripe')) {
         this.openStripeSettingsTab();
@@ -803,21 +721,15 @@ export class SettingsComponent implements OnInit {
     });
   }
 
-  // ── Providers tab logic ───────────────────────────────────────────────────
-  openProvidersTab() {
-    this.tab.set('providers');
-    this.smsSettingsLoaded.set(false);
+  private loadSmsStatusForTemplates() {
     this.adminSvc.getTenantSmsSettings().subscribe({
       next: settings => {
-        this.smsEnabled.set(!!settings.smsEnabled);
-        this.smsEnabledDraft.set(!!settings.smsEnabled);
-        this.smsSenderNumber.set(settings.senderNumber || '');
-        this.smsMonthlyLimit.set(settings.monthlySmsLimit || 500);
+        this.smsEnabled.set(!!settings?.smsEnabled);
         this.smsSettingsLoaded.set(true);
       },
       error: () => {
+        this.smsEnabled.set(false);
         this.smsSettingsLoaded.set(true);
-        this.snack.open('Failed to load SMS settings.', '×', { duration: 3000 });
       }
     });
   }
@@ -866,24 +778,6 @@ export class SettingsComponent implements OnInit {
     });
   }
 
-  saveSmsProvider() {
-    this.savingSmsSettings.set(true);
-    this.adminSvc.updateTenantSmsSettings(this.smsEnabledDraft()).subscribe({
-      next: settings => {
-        this.smsEnabled.set(!!settings.smsEnabled);
-        this.smsEnabledDraft.set(!!settings.smsEnabled);
-        this.smsSenderNumber.set(settings.senderNumber || '');
-        this.smsMonthlyLimit.set(settings.monthlySmsLimit || 500);
-        this.savingSmsSettings.set(false);
-        this.snack.open('SMS settings saved.', '×', { duration: 3000 });
-      },
-      error: err => {
-        this.savingSmsSettings.set(false);
-        this.snack.open(err.error?.message || 'Failed to save SMS settings.', '×', { duration: 4000 });
-      }
-    });
-  }
-
   // ── Tenant Stripe settings ─────────────────────────────────────────────────
   openStripeSettingsTab() {
     this.tab.set('payments');
@@ -892,11 +786,6 @@ export class SettingsComponent implements OnInit {
       next: rows => this.stripeActivity.set((rows || []).slice(0, 8).map((r: any) => `${r.createdAt ? new Date(r.createdAt).toLocaleString() : ''}: ${String(r.action || 'Stripe activity').replaceAll('_', ' ').toLowerCase()}`)),
       error: () => this.stripeActivity.set([])
     });
-    this.adminSvc.getChargeCodes(true).subscribe({
-      next: rows => this.chargeCodes.set(rows || []),
-      error: () => this.chargeCodes.set([])
-    });
-    this.loadTenantFeatureSettings();
     this.billingSvc.getStripeConnectStatus().subscribe({
       next: status => {
         const enabled = status?.enabled === true;
@@ -913,69 +802,9 @@ export class SettingsComponent implements OnInit {
     });
   }
 
-  private loadTenantFeatureSettings() {
-    this.billingSvc.getTenantFeatures().subscribe({
-      next: res => {
-        const tipOn = res?.features?.['ADD_TIPS'] === true;
-        const ccId = res?.tipChargeCodeId ?? null;
-        this.addTipsEnabled.set(tipOn);
-        this.addTipsDraft.set(tipOn);
-        this.tipChargeCodeId.set(ccId);
-        this.tipChargeCodeIdDraft.set(ccId);
-        this.addTipsDirty.set(false);
-      },
-      error: () => {
-        this.addTipsEnabled.set(false);
-        this.addTipsDraft.set(false);
-        this.tipChargeCodeId.set(null);
-        this.tipChargeCodeIdDraft.set(null);
-        this.addTipsDirty.set(false);
-      }
-    });
-  }
-
   setStripeEnabledDraft(enabled: boolean) {
     this.stripeEnabledDraft.set(enabled === true);
     this.stripeSettingsDirty.set(this.stripeEnabledDraft() !== this.stripeEnabled());
-  }
-
-  setAddTipsDraft(enabled: boolean) {
-    this.addTipsDraft.set(enabled === true);
-    this.updateAddTipsDirty();
-  }
-
-  setTipChargeCodeDraft(chargeCodeId: number | null) {
-    this.tipChargeCodeIdDraft.set(chargeCodeId ?? null);
-    this.updateAddTipsDirty();
-  }
-
-  private updateAddTipsDirty() {
-    this.addTipsDirty.set(
-      this.addTipsDraft() !== this.addTipsEnabled()
-      || this.tipChargeCodeIdDraft() !== this.tipChargeCodeId()
-    );
-  }
-
-  saveAddTipsFeature() {
-    if (!this.addTipsDirty() || this.savingAddTips()) return;
-    this.savingAddTips.set(true);
-    this.billingSvc.updateTenantFeature('ADD_TIPS', this.addTipsDraft(), this.tipChargeCodeIdDraft()).subscribe({
-      next: res => {
-        const enabled = res?.features?.['ADD_TIPS'] === true;
-        const ccId = res?.tipChargeCodeId ?? null;
-        this.addTipsEnabled.set(enabled);
-        this.addTipsDraft.set(enabled);
-        this.tipChargeCodeId.set(ccId);
-        this.tipChargeCodeIdDraft.set(ccId);
-        this.addTipsDirty.set(false);
-        this.savingAddTips.set(false);
-        this.snack.open(enabled ? 'Tip settings saved and enabled.' : 'Tip settings saved (disabled).', '×', { duration: 3500 });
-      },
-      error: err => {
-        this.savingAddTips.set(false);
-        this.snack.open(err.error?.message ?? 'Could not update tenant feature.', '×', { duration: 4500 });
-      }
-    });
   }
 
   saveStripeSettings() {
@@ -999,7 +828,6 @@ export class SettingsComponent implements OnInit {
 
   refreshStripeStatus() {
     this.loadingStripeStatus.set(true);
-    this.loadTenantFeatureSettings();
     this.billingSvc.getStripeConnectStatus().subscribe({
       next: status => {
         this.applyStripeStatus(status);
@@ -1125,7 +953,7 @@ export class SettingsComponent implements OnInit {
     const emailReady = this.emailSettingLoaded() && this.emailNotificationsEnabled() && !this.emailSettingDirty();
     const smsReady = this.smsSettingsLoaded() && this.smsEnabled();
     if (!emailReady && !smsReady) {
-      this.tab.set(this.smsEnabled() ? 'providers' : 'email');
+      this.tab.set('email');
       return;
     }
     this.tab.set('emailTemplates');

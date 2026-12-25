@@ -2,6 +2,7 @@ import { HttpInterceptorFn, HttpErrorResponse } from "@angular/common/http";
 import { inject } from "@angular/core";
 import { catchError, throwError } from "rxjs";
 import { AuthService } from "../services/auth.service";
+import { TenancyAdminService } from "../services/tenancy-admin.service";
 
 /**
  * Handles 401 Unauthorized responses globally.
@@ -14,12 +15,18 @@ import { AuthService } from "../services/auth.service";
  */
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const auth = inject(AuthService);
+  const tenancyAdmin = inject(TenancyAdminService);
 
   return next(req).pipe(
     catchError((err: HttpErrorResponse) => {
-      // 401 on anything other than the login attempt itself = token invalid
-      if (err.status === 401 && !req.url.includes("/auth/login") && !req.url.includes("/auth/logout")) {
-        auth.logout();
+      if (err.status === 401) {
+        if (req.url.includes("/tenancy-admin")) {
+          if (!req.url.includes("/tenancy-admin/auth/login") && !req.url.includes("/tenancy-admin/auth/logout")) {
+            tenancyAdmin.logout();
+          }
+        } else if (!req.url.includes("/auth/login") && !req.url.includes("/auth/logout")) {
+          auth.logout();
+        }
       }
       return throwError(() => err);
     })

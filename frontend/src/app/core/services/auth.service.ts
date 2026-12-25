@@ -106,6 +106,7 @@ export class AuthService {
     }
     this._token.set(null);
     this._user.set(null);
+    this.navLabels.clear();
     localStorage.removeItem("jwt_token");
     localStorage.removeItem("current_user");
     localStorage.removeItem("crm_last_activity_at");

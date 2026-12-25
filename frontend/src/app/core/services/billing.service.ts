@@ -41,8 +41,8 @@ export class BillingService {
   getStripeConnectStatus(): Observable<any> {
     return this.http.get<any>(`${this.base}/stripe/connect/status`);
   }
-  getTenantFeatures(): Observable<{ features: Record<string, boolean>; items: any[]; tipChargeCodeId?: number | null; tipChargeCode?: string | null; tipChargeCodeDescription?: string | null }> {
-    return this.http.get<{ features: Record<string, boolean>; items: any[]; tipChargeCodeId?: number | null; tipChargeCode?: string | null; tipChargeCodeDescription?: string | null }>(`${this.base}/settings/features`);
+  getTenantFeatures(): Observable<{ features: Record<string, boolean>; items: any[]; tipChargeCodeId?: number | null; tipChargeCode?: string | null; tipChargeCodeDescription?: string | null; visitNoteType?: string; visitNoteTypeName?: string }> {
+    return this.http.get<{ features: Record<string, boolean>; items: any[]; tipChargeCodeId?: number | null; tipChargeCode?: string | null; tipChargeCodeDescription?: string | null; visitNoteType?: string; visitNoteTypeName?: string }>(`${this.base}/settings/features`);
   }
   updateTenantFeature(featureKey: string, enabled: boolean, tipChargeCodeId?: number | null): Observable<any> {
     const body: any = { enabled };

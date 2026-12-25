@@ -1,12 +1,16 @@
 package com.yourowncrm.controller;
 
 import com.yourowncrm.model.Tenant;
+import com.yourowncrm.model.VisitNoteType;
 import com.yourowncrm.repository.TenantRepository;
+import com.yourowncrm.repository.VisitNoteTypeRepository;
 import com.yourowncrm.security.JwtTokenProvider;
 import com.yourowncrm.service.impl.TenantFeatureService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -19,13 +23,20 @@ public class SettingsController {
     private final TenantRepository tenantRepo;
     private final JwtTokenProvider jwtProvider;
     private final TenantFeatureService featureService;
+    private final VisitNoteTypeRepository visitNoteTypeRepo;
+
+    public SettingsController(TenantRepository tenantRepo, JwtTokenProvider jwtProvider,
+            TenantFeatureService featureService) {
+        this(tenantRepo, jwtProvider, featureService, null);
+    }
 
     @Autowired
     public SettingsController(TenantRepository tenantRepo, JwtTokenProvider jwtProvider,
-            TenantFeatureService featureService) {
+            TenantFeatureService featureService, VisitNoteTypeRepository visitNoteTypeRepo) {
         this.tenantRepo = tenantRepo;
         this.jwtProvider = jwtProvider;
         this.featureService = featureService;
+        this.visitNoteTypeRepo = visitNoteTypeRepo;
     }
 
     @GetMapping
@@ -84,13 +95,22 @@ public class SettingsController {
     }
 
     @GetMapping("/features")
-    @PreAuthorize("hasAnyAuthority('SETTINGS_VIEW','BILLING_VIEW','PAYMENT_COLLECT','PAYMENT_COLLECT_OWN','APPOINTMENT_VIEW_ANY','APPOINTMENT_VIEW_OWN','REPORT_VIEW')")
+    @PreAuthorize("hasAnyAuthority('SETTINGS_VIEW','BILLING_VIEW','PAYMENT_COLLECT','PAYMENT_COLLECT_OWN','APPOINTMENT_VIEW_ANY','APPOINTMENT_VIEW_OWN','REPORT_VIEW','SCHEDULE_VIEW')")
     public Map<String, Object> getFeatures(@RequestHeader("Authorization") String token) {
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("features", featureService.getFeatureMap(tenantId));
         out.put("items", featureService.listFeatures(tenantId));
         out.putAll(featureService.getTipChargeCodeConfig(tenantId));
+        String visitNoteType = tenantRepo.findById(tenantId)
+                .map(Tenant::getVisitNoteType)
+                .filter(v -> v != null && !v.isBlank())
+                .orElse("SOAP");
+        String visitNoteTypeName = visitNoteTypeRepo != null
+                ? visitNoteTypeRepo.findById(visitNoteType).map(VisitNoteType::getName).orElse(visitNoteType)
+                : ("SOAP".equals(visitNoteType) ? "SOAP Note" : visitNoteType);
+        out.put("visitNoteType", visitNoteType);
+        out.put("visitNoteTypeName", visitNoteTypeName);
         return out;
     }
 
@@ -100,15 +120,14 @@ public class SettingsController {
             @RequestHeader("Authorization") String token,
             @PathVariable String featureKey,
             @RequestBody Map<String, Object> req) {
+        if ("ADD_TIPS".equalsIgnoreCase(featureKey)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Enable Tips is managed in Tenancy Admin and cannot be modified from CRM settings.");
+        }
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
         Long userId = jwtProvider.getUserId(token.substring(7));
         boolean enabled = Boolean.TRUE.equals(req != null ? req.get("enabled") : null);
         Map<String, Object> updated = featureService.setEnabled(tenantId, userId, featureKey, enabled);
-        if ("ADD_TIPS".equalsIgnoreCase(featureKey) && req != null && req.containsKey("tipChargeCodeId")) {
-            Object rawId = req.get("tipChargeCodeId");
-            Long tipChargeCodeId = rawId instanceof Number ? ((Number) rawId).longValue() : null;
-            featureService.setTipChargeCode(tenantId, userId, tipChargeCodeId);
-        }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("feature", updated);
         out.put("features", featureService.getFeatureMap(tenantId));
