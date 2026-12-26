@@ -2,7 +2,7 @@ import { Injectable } from "@angular/core";
 import { HttpClient } from "@angular/common/http";
 import { Observable } from "rxjs";
 import { environment } from "../../../environments/environment";
-import { User, Resource, VisitType, VisitStatus, Location, Customer, ExternalProvider, ReminderTemplate, SupportedLanguage, ChargeCode, DiscountCode } from "../../shared/models/admin.model";
+import { User, Resource, VisitType, VisitStatus, Location, Customer, CustomerInsurance, ExternalProvider, Insurance, ReminderTemplate, SupportedLanguage, ChargeCode, DiscountCode } from "../../shared/models/admin.model";
 
 @Injectable({ providedIn: "root" })
 export class AdminService {
@@ -55,6 +55,23 @@ export class AdminService {
     return this.http.delete<void>(`${this.base}/discount-codes/${id}`);
   }
 
+  // ── Library / Insurances ──────────────────────────────────
+  getInsurances(activeOnly = false, q = ""): Observable<Insurance[]> {
+    const params: Record<string, string> = {};
+    if (activeOnly) params["activeOnly"] = "true";
+    if (q.trim()) params["q"] = q.trim();
+    return this.http.get<Insurance[]>(`${this.base}/insurances`, { params });
+  }
+  createInsurance(ins: Partial<Insurance>): Observable<Insurance> {
+    return this.http.post<Insurance>(`${this.base}/insurances`, ins);
+  }
+  updateInsurance(id: number, ins: Partial<Insurance>): Observable<Insurance> {
+    return this.http.put<Insurance>(`${this.base}/insurances/${id}`, ins);
+  }
+  deleteInsurance(id: number): Observable<void> {
+    return this.http.delete<void>(`${this.base}/insurances/${id}`);
+  }
+
   // ── Visit Statuses ────────────────────────────────────────
   getVisitStatuses():                  Observable<VisitStatus[]> { return this.http.get<VisitStatus[]>(`${this.base}/visit-statuses`); }
   createVisitStatus(s: any):           Observable<VisitStatus>   { return this.http.post<VisitStatus>(`${this.base}/visit-statuses`, s); }
@@ -77,6 +94,18 @@ export class AdminService {
   }
   updateCustomerPicture(id: number, pictureData: string | null): Observable<void> {
     return this.http.put<void>(`${this.base}/customers/${id}/picture`, { pictureData });
+  }
+  getCustomerInsurances(customerId: number): Observable<CustomerInsurance[]> {
+    return this.http.get<CustomerInsurance[]>(`${this.base}/customers/${customerId}/insurances`);
+  }
+  createCustomerInsurance(customerId: number, payload: Partial<CustomerInsurance>): Observable<CustomerInsurance> {
+    return this.http.post<CustomerInsurance>(`${this.base}/customers/${customerId}/insurances`, payload);
+  }
+  updateCustomerInsurance(customerId: number, policyId: number, payload: Partial<CustomerInsurance>): Observable<CustomerInsurance> {
+    return this.http.put<CustomerInsurance>(`${this.base}/customers/${customerId}/insurances/${policyId}`, payload);
+  }
+  deleteCustomerInsurance(customerId: number, policyId: number): Observable<void> {
+    return this.http.delete<void>(`${this.base}/customers/${customerId}/insurances/${policyId}`);
   }
 
   // ── Reminder System & Providers ───────────────────────────

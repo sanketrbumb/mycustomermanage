@@ -4,6 +4,14 @@ public enum TenantFeatureKey {
     ADD_TIPS(
         "Add Tips in Payment",
         "Allow collecting tips during payment and adding a separate Tips line item to invoices."
+    ),
+    ENABLE_MEMBERSHIP(
+        "Enable Membership",
+        "Show the Membership & Referral section in Customer profiles."
+    ),
+    ENABLE_INSURANCES(
+        "Enable Insurances",
+        "Enable the Insurances Master List in Library and subscriber insurance tracking in Customer profiles."
     );
 
     private final String label;

@@ -7,6 +7,7 @@ import com.yourowncrm.repository.AppointmentRepository;
 import com.yourowncrm.repository.ChargeCodeRepository;
 import com.yourowncrm.repository.CustomerRepository;
 import com.yourowncrm.repository.DiscountCodeRepository;
+import com.yourowncrm.repository.InsuranceRepository;
 import com.yourowncrm.repository.InvoiceRepository;
 import com.yourowncrm.repository.PaymentRepository;
 import com.yourowncrm.repository.RefundRepository;
@@ -33,10 +34,10 @@ public class AuditLogController {
     private final RefundRepository      refundRepo;
     private final ChargeCodeRepository  chargeCodeRepo;
     private final DiscountCodeRepository discountCodeRepo;
+    private final InsuranceRepository   insuranceRepo;
     private final PermissionService     permissionService;
     private final JwtTokenProvider      jwtProvider;
 
-    @Autowired
     public AuditLogController(AuditLogService auditLogService,
                               AppointmentRepository appointmentRepo,
                               CustomerRepository customerRepo,
@@ -47,6 +48,22 @@ public class AuditLogController {
                               DiscountCodeRepository discountCodeRepo,
                               PermissionService permissionService,
                               JwtTokenProvider jwtProvider) {
+        this(auditLogService, appointmentRepo, customerRepo, invoiceRepo, paymentRepo, refundRepo,
+                chargeCodeRepo, discountCodeRepo, null, permissionService, jwtProvider);
+    }
+
+    @Autowired
+    public AuditLogController(AuditLogService auditLogService,
+                              AppointmentRepository appointmentRepo,
+                              CustomerRepository customerRepo,
+                              InvoiceRepository invoiceRepo,
+                              PaymentRepository paymentRepo,
+                              RefundRepository refundRepo,
+                              ChargeCodeRepository chargeCodeRepo,
+                              DiscountCodeRepository discountCodeRepo,
+                              InsuranceRepository insuranceRepo,
+                              PermissionService permissionService,
+                              JwtTokenProvider jwtProvider) {
         this.auditLogService   = auditLogService;
         this.appointmentRepo   = appointmentRepo;
         this.customerRepo      = customerRepo;
@@ -55,6 +72,7 @@ public class AuditLogController {
         this.refundRepo        = refundRepo;
         this.chargeCodeRepo    = chargeCodeRepo;
         this.discountCodeRepo  = discountCodeRepo;
+        this.insuranceRepo     = insuranceRepo;
         this.permissionService = permissionService;
         this.jwtProvider       = jwtProvider;
     }
@@ -115,6 +133,13 @@ public class AuditLogController {
                         Permission.LIBRARY_VIEW, Permission.LIBRARY_MANAGE);
                 if (entityId != null && !discountCodeRepo.existsByIdAndTenantId(entityId, tenantId)) {
                     throw new ResourceNotFoundException("DiscountCode", entityId);
+                }
+            }
+            case "INSURANCE" -> {
+                permissionService.requireAny(tenantId, userId,
+                        Permission.LIBRARY_VIEW, Permission.LIBRARY_MANAGE);
+                if (entityId != null && insuranceRepo != null && !insuranceRepo.existsByIdAndTenantId(entityId, tenantId)) {
+                    throw new ResourceNotFoundException("Insurance", entityId);
                 }
             }
             default -> throw new BusinessException("Unsupported audit entityType: " + entityType);

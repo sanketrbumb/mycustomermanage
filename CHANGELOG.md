@@ -4,6 +4,28 @@ Format: [Version] — Date — Description
 
 ---
 
+## [1.5.0] — 2026-12-25 — Customer Profile Restructuring, Optional Membership & Subscriber Insurances
+
+### Added
+- **Customer Consent & Inactive Dates + Confirmation Flow** (`V50__customer_consent_and_inactive_dates.sql`)
+  - Added `consent_signed_date` and `inactive_date` columns on `customers` (`Customer`, `CustomerUpdateRequest`, `CustomerController`) with audit-log diffs and `userId` capture across customer field edits, photo changes, and subscriber insurance updates/removals.
+- **Tenancy-Controlled Feature Toggles** (`/tenancy-admin/tenants/:tenantId`)
+  - Added `ENABLE_MEMBERSHIP` and `ENABLE_INSURANCES` to `TenantFeatureKey` and exposed them in the **Tenancy Permissions & Features** panel (`TenancyAdminDetailComponent` / `TenancyAdminService`), blocking tenant self-service edits in `SettingsController`.
+- **Insurances Master List & Backend API** (`V49__insurances_and_customer_insurances.sql`)
+  - Added tenant-scoped `insurances` (`name`, `address1`, `address2`, `city`, `state`, `zip`, `payer_id`, `plan_type` in `CI`/`MC`/`MB`, `active`) and `customer_insurances` tables with composite tenant foreign keys.
+  - Added `InsuranceController` (`/api/insurances`) and subscriber endpoints under `CustomerController` (`/api/customers/{id}/insurances`) with tenant isolation, audit logging (`AuditLogController` `"INSURANCE"`), and deletion guard when referenced by subscriber policies.
+  - Conditionally displays **Insurances** under **Admin → Library → Master Lists** (`LibraryComponent`) when `ENABLE_INSURANCES` is enabled, with an Add/Edit Insurance modal and Audit Log dialog.
+- **Customer Profile Insurance Section & Popup** (`CustomerListComponent`)
+  - Conditionally renders an **Insurance** section in Customer Profile when `ENABLE_INSURANCES` is enabled with a tabular view (**Name**, **Subscriber ID**, **Copay**, and **Delete**/edit actions); clicking `+ Add` validates mandatory customer fields (`First Name`, `Last Name`, `Phone`) on new customers before launching the subscriber insurance popup (**Insurance name search bar**, **Subscriber ID**, **Group ID**, **Coverage Start/End Dates**, **Copay**, and **Active** toggle).
+
+### Changed
+- **Customer Profile Layout & Optional Membership** (`CustomerListComponent`)
+  - Collapsed the Customer Profile modal header to a single row displaying **Last Name, First Name Middle Initial**, **DOB**, and `Edit mode`, tightened header/section spacing (1px gap between left sidebar and main sections), placed **Address Line 1** and **Address Line 2** side by side in half-row columns, moved the SMS opt-in consent notice into an **SMS Consent Terms** popup required before opting in, moved **Legal / Administrative** below **Insurance** using checkboxes (**Consent Form Signed** + **Date Signed**, and **Inactive** + **Inactive Date** with confirmation popup) instead of right-side toggles, and restyled the Add Subscriber Insurance popup with CRM header colors (`#1a4a3a`) and full edge padding.
+  - Replaced Section 3 (**Membership & Referral**) with **Emergency Contacts & Allergies** (`emergencyContact`, `emergencyPhone`, `allergies`) and removed the duplicate standalone Section 4.
+  - Made the **Membership** table column, sidebar badge, and **Membership & Referral** form section optional based on `ENABLE_MEMBERSHIP` from Tenancy Admin permissions.
+
+---
+
 ## [1.4.0] — 2026-12-22 — Tenancy Admin Portal, Dynamic Customer Labels & Visit Notes Enhancements
 
 ### Added

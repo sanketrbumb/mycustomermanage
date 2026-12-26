@@ -3,6 +3,7 @@ import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { ActivatedRoute, Router } from "@angular/router";
 import { MatSnackBar, MatSnackBarModule } from "@angular/material/snack-bar";
+import { forkJoin } from "rxjs";
 import { TenancyAdminService, TenancyTenantDetail } from "../../core/services/tenancy-admin.service";
 
 @Component({
@@ -121,16 +122,24 @@ import { TenancyAdminService, TenancyTenantDetail } from "../../core/services/te
             </div>
           </section>
 
-          <!-- ── 2. Enable Tips Feature ────────────────────────────────────── -->
+          <!-- ── 2. Tenancy Permissions & Features ─────────────────────────── -->
           <section class="card ta-card">
             <div class="ta-card-head">
               <div>
-                <h3>✨ Payment Tips Feature (<code>ADD_TIPS</code>)</h3>
-                <p>Managed exclusively in Tenancy Admin (removed from CRM Payment Settings).</p>
+                <h3>✨ Tenancy Permissions &amp; Features</h3>
+                <p>Control optional modules and payment features available to this tenant.</p>
               </div>
-              <span class="badge" [ngClass]="tipsEnabled ? 'badge-success' : 'badge-neutral'">
-                {{ tipsEnabled ? "Enabled" : "Disabled" }}
-              </span>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <span class="badge" [ngClass]="tipsEnabled ? 'badge-success' : 'badge-neutral'">
+                  Tips: {{ tipsEnabled ? "On" : "Off" }}
+                </span>
+                <span class="badge" [ngClass]="membershipEnabled ? 'badge-success' : 'badge-neutral'">
+                  Membership: {{ membershipEnabled ? "On" : "Off" }}
+                </span>
+                <span class="badge" [ngClass]="insurancesEnabled ? 'badge-success' : 'badge-neutral'">
+                  Insurances: {{ insurancesEnabled ? "On" : "Off" }}
+                </span>
+              </div>
             </div>
 
             <div class="ta-toggle-box">
@@ -141,24 +150,43 @@ import { TenancyAdminService, TenancyTenantDetail } from "../../core/services/te
               <span class="ta-hint">
                 Shows a Tips field on payment screens, adds a Tips line item to invoices, and excludes tips from service discounts.
               </span>
-            </div>
-
-            <div class="form-group" style="max-width:420px;">
-              <label class="form-label">Charge Code for Tips</label>
-              <select class="form-control" [(ngModel)]="tipChargeCodeId">
-                <option [ngValue]="null">— Default (TIP) —</option>
-                @for (cc of d.chargeCodes; track cc.id) {
-                  <option [ngValue]="cc.id">{{ cc.code }} — {{ cc.description }}</option>
-                }
-              </select>
-              <div class="ta-hint" style="margin-top:4px;">
-                Falls back to <code>TIP</code> when unset.
+              <div class="form-group" style="max-width:420px;margin-top:10px;margin-bottom:0;">
+                <label class="form-label">Charge Code for Tips</label>
+                <select class="form-control" [(ngModel)]="tipChargeCodeId">
+                  <option [ngValue]="null">— Default (TIP) —</option>
+                  @for (cc of d.chargeCodes; track cc.id) {
+                    <option [ngValue]="cc.id">{{ cc.code }} — {{ cc.description }}</option>
+                  }
+                </select>
+                <div class="ta-hint" style="margin-top:4px;">
+                  Falls back to <code>TIP</code> when unset.
+                </div>
               </div>
             </div>
 
+            <div class="ta-toggle-box">
+              <label class="ta-check">
+                <input type="checkbox" [(ngModel)]="membershipEnabled" />
+                <span>Enable Membership (<code>ENABLE_MEMBERSHIP</code>)</span>
+              </label>
+              <span class="ta-hint">
+                Makes the Membership &amp; Referral section visible in Customer profiles.
+              </span>
+            </div>
+
+            <div class="ta-toggle-box" style="margin-bottom:0;">
+              <label class="ta-check">
+                <input type="checkbox" [(ngModel)]="insurancesEnabled" />
+                <span>Enable Insurances (<code>ENABLE_INSURANCES</code>)</span>
+              </label>
+              <span class="ta-hint">
+                Enables the Insurances Master List under Admin → Library and the Insurance section in Customer profiles.
+              </span>
+            </div>
+
             <div class="ta-card-actions">
-              <button class="btn btn-primary" (click)="saveTips()" [disabled]="savingTips()">
-                {{ savingTips() ? "Saving…" : "Save Tips Feature" }}
+              <button class="btn btn-primary" (click)="saveFeatures()" [disabled]="savingTips()">
+                {{ savingTips() ? "Saving…" : "Save Tenancy Features" }}
               </button>
             </div>
           </section>
@@ -388,6 +416,8 @@ export class TenancyAdminDetailComponent implements OnInit {
 
   tipsEnabled = false;
   tipChargeCodeId: number | null = null;
+  membershipEnabled = false;
+  insurancesEnabled = false;
 
   smsForm = {
     smsEnabled: false,
@@ -445,6 +475,8 @@ export class TenancyAdminDetailComponent implements OnInit {
     };
     this.tipsEnabled = d.features?.["ADD_TIPS"] === true;
     this.tipChargeCodeId = d.tipChargeCodeId ?? null;
+    this.membershipEnabled = d.features?.["ENABLE_MEMBERSHIP"] === true;
+    this.insurancesEnabled = d.features?.["ENABLE_INSURANCES"] === true;
     this.smsForm = {
       smsEnabled: d.smsSettings?.smsEnabled === true,
       senderNumber: d.smsSettings?.senderNumber || "",
@@ -470,21 +502,32 @@ export class TenancyAdminDetailComponent implements OnInit {
     });
   }
 
-  saveTips() {
+  saveFeatures() {
     this.savingTips.set(true);
-    this.adminSvc.updateTenantFeatures(this.tenantId, {
-      featureKey: "ADD_TIPS",
-      enabled: this.tipsEnabled,
-      tipChargeCodeId: this.tipChargeCodeId,
-    }).subscribe({
-      next: res => {
-        this.applyDetail(res);
+    forkJoin([
+      this.adminSvc.updateTenantFeatures(this.tenantId, {
+        featureKey: "ADD_TIPS",
+        enabled: this.tipsEnabled,
+        tipChargeCodeId: this.tipChargeCodeId,
+      }),
+      this.adminSvc.updateTenantFeatures(this.tenantId, {
+        featureKey: "ENABLE_MEMBERSHIP",
+        enabled: this.membershipEnabled,
+      }),
+      this.adminSvc.updateTenantFeatures(this.tenantId, {
+        featureKey: "ENABLE_INSURANCES",
+        enabled: this.insurancesEnabled,
+      }),
+    ]).subscribe({
+      next: results => {
+        const latest = results[results.length - 1];
+        this.applyDetail(latest);
         this.savingTips.set(false);
-        this.snack.open("Tips feature setting saved.", "×", { duration: 3000 });
+        this.snack.open("Tenancy features & permissions saved.", "×", { duration: 3000 });
       },
       error: err => {
         this.savingTips.set(false);
-        this.snack.open(err?.error?.message ?? "Failed to save tips setting.", "×", { duration: 4000 });
+        this.snack.open(err?.error?.message ?? "Failed to save tenancy features.", "×", { duration: 4000 });
       }
     });
   }

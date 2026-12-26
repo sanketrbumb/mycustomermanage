@@ -65,6 +65,7 @@ public class CustomerUpdateRequest {
     private String allergies;
     private String medicalNotes;
     private boolean consentOnFile;
+    private LocalDate consentSignedDate;
     private boolean optInEmail;
     private boolean optInSms;
 
@@ -72,6 +73,7 @@ public class CustomerUpdateRequest {
     private String preferredLanguage = "en";
 
     private Boolean active;
+    private LocalDate inactiveDate;
 
     public String getFirstName() { return firstName; }
     public void setFirstName(String firstName) { this.firstName = firstName; }
@@ -113,6 +115,8 @@ public class CustomerUpdateRequest {
     public void setMedicalNotes(String medicalNotes) { this.medicalNotes = medicalNotes; }
     public boolean isConsentOnFile() { return consentOnFile; }
     public void setConsentOnFile(boolean consentOnFile) { this.consentOnFile = consentOnFile; }
+    public LocalDate getConsentSignedDate() { return consentSignedDate; }
+    public void setConsentSignedDate(LocalDate consentSignedDate) { this.consentSignedDate = consentSignedDate; }
     public boolean isOptInEmail() { return optInEmail; }
     public void setOptInEmail(boolean optInEmail) { this.optInEmail = optInEmail; }
     public boolean isOptInSms() { return optInSms; }
@@ -121,4 +125,6 @@ public class CustomerUpdateRequest {
     public void setPreferredLanguage(String preferredLanguage) { this.preferredLanguage = preferredLanguage; }
     public Boolean getActive() { return active; }
     public void setActive(Boolean active) { this.active = active; }
+    public LocalDate getInactiveDate() { return inactiveDate; }
+    public void setInactiveDate(LocalDate inactiveDate) { this.inactiveDate = inactiveDate; }
 }

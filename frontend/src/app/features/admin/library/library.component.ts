@@ -1,12 +1,15 @@
-import { Component, OnInit, signal } from "@angular/core";
+import { Component, OnInit, computed, signal } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
+import { HttpClient } from "@angular/common/http";
 import { MatDialog, MatDialogModule } from "@angular/material/dialog";
 import { MatSnackBar, MatSnackBarModule } from "@angular/material/snack-bar";
 import { AdminService } from "../../../core/services/admin.service";
 import { AuthService } from "../../../core/services/auth.service";
-import { ChargeCode, DiscountCode } from "../../../shared/models/admin.model";
+import { BillingService } from "../../../core/services/billing.service";
+import { ChargeCode, DiscountCode, Insurance, InsurancePlanType } from "../../../shared/models/admin.model";
 import { AuditLogsDialogComponent } from "../../schedule/appointment-dialog.component";
+import { environment } from "../../../../environments/environment";
 
 interface MasterListItem {
   key: string;
@@ -15,12 +18,19 @@ interface MasterListItem {
   available: boolean;
 }
 
-const MASTER_LISTS: MasterListItem[] = [
+const BASE_MASTER_LISTS: MasterListItem[] = [
   { key: "charge-master", name: "Charge Master", description: "Standard charge codes, units, and fees", available: true },
   { key: "discount-codes", name: "Payment Discount Codes", description: "Standard flat & percentage discounts", available: true },
   { key: "zip-codes", name: "Zip Codes", description: "Postal code directory", available: false },
   { key: "payment-types", name: "Payment Types", description: "Custom tender configurations", available: false },
 ];
+
+const INSURANCES_MASTER_ITEM: MasterListItem = {
+  key: "insurances",
+  name: "Insurances",
+  description: "Payer and insurance plan directory",
+  available: true,
+};
 
 @Component({
   selector: "app-library",
@@ -42,7 +52,7 @@ const MASTER_LISTS: MasterListItem[] = [
             <span class="panel-title">Master Lists</span>
           </div>
 
-          @for (item of masterLists; track item.key) {
+          @for (item of visibleMasterLists(); track item.key) {
             <div class="master-row"
                  [class.active]="selectedList().key === item.key"
                  [class.disabled]="!item.available"
@@ -58,6 +68,8 @@ const MASTER_LISTS: MasterListItem[] = [
                   {{ chargeCodes().length }} code{{ chargeCodes().length !== 1 ? 's' : '' }}
                 } @else if (item.key === 'discount-codes') {
                   {{ discountCodes().length }} code{{ discountCodes().length !== 1 ? 's' : '' }}
+                } @else if (item.key === 'insurances') {
+                  {{ insurances().length }} plan{{ insurances().length !== 1 ? 's' : '' }}
                 } @else {
                   {{ item.description }}
                 }
@@ -227,6 +239,84 @@ const MASTER_LISTS: MasterListItem[] = [
             </div>
           }
 
+          <!-- ═══ INSURANCES ═══ -->
+          @if (selectedList().key === 'insurances' && insurancesEnabled()) {
+            <div class="content-header">
+              <div>
+                <div class="content-title">Insurances</div>
+                <div class="content-desc">Payer directory available for subscriber insurance selection on Customer profiles</div>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <input class="form-control form-control-sm" [(ngModel)]="insuranceSearch"
+                       placeholder="🔍 Search name, payer ID, city…" style="width:230px;"/>
+                @if (canManage()) {
+                  <button class="btn btn-primary btn-sm" (click)="openCreateInsurance()">+ Add</button>
+                }
+              </div>
+            </div>
+
+            @if (!canManage()) {
+              <div class="readonly-note">
+                Read-only view — contact an administrator with <code>LIBRARY_MANAGE</code> permission to add, edit, or delete insurances.
+              </div>
+            }
+
+            <div style="overflow-x:auto;">
+              <table class="crm-table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Payer ID</th>
+                    <th>Plan Type</th>
+                    <th>Address</th>
+                    <th>Status</th>
+                    <th style="width:130px;text-align:right;">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (ins of filteredInsurances(); track ins.id) {
+                    <tr>
+                      <td><strong>{{ ins.name }}</strong></td>
+                      <td><code class="code-chip">{{ ins.payerId || "—" }}</code></td>
+                      <td><span class="type-pill pct">{{ ins.planType }}</span></td>
+                      <td style="font-size:12px;color:var(--ink-mid);">
+                        {{ formatInsuranceAddress(ins) || "—" }}
+                      </td>
+                      <td>
+                        <span class="badge" [ngClass]="ins.active ? 'badge-success' : 'badge-neutral'">
+                          {{ ins.active ? "Active" : "Inactive" }}
+                        </span>
+                      </td>
+                      <td style="text-align:right;white-space:nowrap;">
+                        <button class="btn btn-ghost btn-sm btn-icon" title="View logs for {{ ins.name }}"
+                                (click)="openInsuranceLogs(ins)">📋</button>
+                        @if (canManage()) {
+                          <button class="btn btn-ghost btn-sm btn-icon" title="Edit insurance"
+                                  (click)="openEditInsurance(ins)">✏️</button>
+                          <button class="btn btn-ghost btn-sm btn-icon" title="Delete insurance"
+                                  style="color:var(--danger);" (click)="deleteInsurance(ins)">🗑</button>
+                        }
+                      </td>
+                    </tr>
+                  }
+                  @if (!filteredInsurances().length) {
+                    <tr>
+                      <td colspan="6" style="text-align:center;padding:32px;color:var(--ink-light);">
+                        @if (insuranceLoading()) {
+                          Loading Insurances…
+                        } @else if (insurances().length) {
+                          No insurances match "{{ insuranceSearch }}".
+                        } @else {
+                          No insurances configured yet. Click "+ Add" to add an insurance payer.
+                        }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+
         </div>
       </div>
     </div>
@@ -368,6 +458,91 @@ const MASTER_LISTS: MasterListItem[] = [
         </div>
       </div>
     }
+    <!-- ── Add / Edit Insurance Modal ────────────────────────────────────────── -->
+    @if (showInsuranceModal()) {
+      <div class="crm-overlay">
+        <div class="crm-modal" style="max-width:560px;" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <h3>{{ editingInsurance() ? "Edit Insurance" : "Add Insurance" }}</h3>
+            <button class="close-btn" (click)="showInsuranceModal.set(false)">✕</button>
+          </div>
+          <div class="modal-body">
+            <div class="g2">
+              <div class="form-group gfull">
+                <label class="form-label">Name *</label>
+                <input class="form-control" [(ngModel)]="insName" maxlength="160"
+                       placeholder="e.g. Blue Cross Blue Shield"/>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Payer ID</label>
+                <input class="form-control" [(ngModel)]="insPayerId" maxlength="60"
+                       placeholder="e.g. 00590"/>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Plan Type *</label>
+                <select class="form-control" [(ngModel)]="insPlanType">
+                  <option value="CI">CI</option>
+                  <option value="MC">MC</option>
+                  <option value="MB">MB</option>
+                </select>
+              </div>
+              <div class="form-group gfull">
+                <label class="form-label">Address Line 1</label>
+                <input class="form-control" [(ngModel)]="insAddress1" maxlength="200"
+                       placeholder="Street address"/>
+              </div>
+              <div class="form-group gfull">
+                <label class="form-label">Address Line 2</label>
+                <input class="form-control" [(ngModel)]="insAddress2" maxlength="200"
+                       placeholder="Suite, floor, PO Box…"/>
+              </div>
+              <div class="form-group">
+                <label class="form-label">City</label>
+                <input class="form-control" [(ngModel)]="insCity" maxlength="100"/>
+              </div>
+              <div class="form-group">
+                <label class="form-label">State</label>
+                <select class="form-control" [(ngModel)]="insState">
+                  <option value="">Select State</option>
+                  @for (s of states(); track s.code) {
+                    <option [value]="s.code">{{ s.name }}</option>
+                  }
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">ZIP</label>
+                <input class="form-control" [(ngModel)]="insZip" maxlength="20"/>
+              </div>
+              <div class="form-group" style="display:flex;align-items:flex-end;padding-bottom:6px;">
+                <label class="toggle-wrap" style="margin:0;">
+                  <span class="toggle">
+                    <input type="checkbox" [(ngModel)]="insActive"/>
+                    <span class="toggle-slider"></span>
+                  </span>
+                  <span>Active</span>
+                </label>
+              </div>
+            </div>
+            @if (insuranceError()) {
+              <div class="err-alert">{{ insuranceError() }}</div>
+            }
+          </div>
+          <div class="modal-footer" style="justify-content:space-between;">
+            <div>
+              @if (editingInsurance()) {
+                <button class="btn btn-outline btn-sm" (click)="openInsuranceLogs(editingInsurance()!)">📋 Logs</button>
+              }
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button class="btn btn-ghost" (click)="showInsuranceModal.set(false)">Cancel</button>
+              <button class="btn btn-primary" (click)="saveInsurance()" [disabled]="insuranceSaving()">
+                {{ insuranceSaving() ? "Saving…" : (editingInsurance() ? "Update Insurance" : "Save Insurance") }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    }
   `,
   styles: [`
     .library-layout { display:grid; grid-template-columns:240px 1fr; gap:16px; min-height:520px; align-items:start; }
@@ -405,8 +580,16 @@ const MASTER_LISTS: MasterListItem[] = [
   `]
 })
 export class LibraryComponent implements OnInit {
-  masterLists = MASTER_LISTS;
-  selectedList = signal<MasterListItem>(MASTER_LISTS[0]);
+  insurancesEnabled = signal(false);
+  visibleMasterLists = computed(() => {
+    const items = [...BASE_MASTER_LISTS];
+    if (this.insurancesEnabled()) {
+      items.splice(2, 0, INSURANCES_MASTER_ITEM);
+    }
+    return items;
+  });
+  selectedList = signal<MasterListItem>(BASE_MASTER_LISTS[0]);
+  states = signal<{ code: string; name: string; country: string }[]>([]);
 
   // Charge Master state
   chargeCodes = signal<ChargeCode[]>([]);
@@ -436,9 +619,29 @@ export class LibraryComponent implements OnInit {
   dcValue = "";
   dcActive = true;
 
+  // Insurances state
+  insurances = signal<Insurance[]>([]);
+  insuranceLoading = signal(false);
+  insuranceSearch = "";
+  showInsuranceModal = signal(false);
+  editingInsurance = signal<Insurance | null>(null);
+  insuranceSaving = signal(false);
+  insuranceError = signal("");
+  insName = "";
+  insAddress1 = "";
+  insAddress2 = "";
+  insCity = "";
+  insState = "";
+  insZip = "";
+  insPayerId = "";
+  insPlanType: InsurancePlanType = "CI";
+  insActive = true;
+
   constructor(
     private adminSvc: AdminService,
     public auth: AuthService,
+    private billingSvc: BillingService,
+    private http: HttpClient,
     private dialog: MatDialog,
     private snack: MatSnackBar
   ) {}
@@ -446,6 +649,19 @@ export class LibraryComponent implements OnInit {
   ngOnInit(): void {
     this.loadChargeCodes();
     this.loadDiscountCodes();
+    this.http.get<{ code: string; name: string; country: string }[]>(
+      `${environment.apiUrl}/states?country=US`
+    ).subscribe(s => this.states.set(s || []));
+    this.billingSvc.getTenantFeatures().subscribe({
+      next: res => {
+        const enabled = res?.features?.["ENABLE_INSURANCES"] === true;
+        this.insurancesEnabled.set(enabled);
+        if (enabled) {
+          this.loadInsurances();
+        }
+      },
+      error: () => this.insurancesEnabled.set(false)
+    });
   }
 
   canManage(): boolean {
@@ -686,6 +902,134 @@ export class LibraryComponent implements OnInit {
         entityType: "DISCOUNT_CODE",
         entityId: dc.id,
         title: `Discount Code Audit Log — ${dc.code}`,
+      }
+    });
+  }
+
+  // ── Insurances ───────────────────────────────────────────────
+  loadInsurances(): void {
+    this.insuranceLoading.set(true);
+    this.adminSvc.getInsurances(false).subscribe({
+      next: rows => {
+        this.insurances.set(rows || []);
+        this.insuranceLoading.set(false);
+      },
+      error: () => {
+        this.insurances.set([]);
+        this.insuranceLoading.set(false);
+      }
+    });
+  }
+
+  filteredInsurances(): Insurance[] {
+    const q = this.insuranceSearch.trim().toLowerCase();
+    if (!q) return this.insurances();
+    return this.insurances().filter(i =>
+      i.name.toLowerCase().includes(q)
+      || (i.payerId || "").toLowerCase().includes(q)
+      || (i.city || "").toLowerCase().includes(q)
+      || (i.planType || "").toLowerCase().includes(q)
+    );
+  }
+
+  formatInsuranceAddress(ins: Insurance): string {
+    const line1 = [ins.address1, ins.address2].filter(Boolean).join(", ");
+    const cityStateZip = [ins.city, [ins.state, ins.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+    return [line1, cityStateZip].filter(Boolean).join(" · ");
+  }
+
+  openCreateInsurance(): void {
+    if (!this.canManage() || !this.insurancesEnabled()) return;
+    this.editingInsurance.set(null);
+    this.insName = "";
+    this.insAddress1 = "";
+    this.insAddress2 = "";
+    this.insCity = "";
+    this.insState = "";
+    this.insZip = "";
+    this.insPayerId = "";
+    this.insPlanType = "CI";
+    this.insActive = true;
+    this.insuranceError.set("");
+    this.showInsuranceModal.set(true);
+  }
+
+  openEditInsurance(ins: Insurance): void {
+    if (!this.canManage() || !this.insurancesEnabled()) return;
+    this.editingInsurance.set(ins);
+    this.insName = ins.name || "";
+    this.insAddress1 = ins.address1 || "";
+    this.insAddress2 = ins.address2 || "";
+    this.insCity = ins.city || "";
+    this.insState = ins.state || "";
+    this.insZip = ins.zip || "";
+    this.insPayerId = ins.payerId || "";
+    this.insPlanType = ins.planType || "CI";
+    this.insActive = ins.active;
+    this.insuranceError.set("");
+    this.showInsuranceModal.set(true);
+  }
+
+  saveInsurance(): void {
+    if (!this.insName.trim()) {
+      this.insuranceError.set("Insurance Name is required.");
+      return;
+    }
+    const payload: Partial<Insurance> = {
+      name: this.insName.trim(),
+      address1: this.insAddress1.trim(),
+      address2: this.insAddress2.trim(),
+      city: this.insCity.trim(),
+      state: this.insState.trim(),
+      zip: this.insZip.trim(),
+      payerId: this.insPayerId.trim(),
+      planType: this.insPlanType,
+      active: this.insActive,
+    };
+
+    this.insuranceSaving.set(true);
+    this.insuranceError.set("");
+    const editing = this.editingInsurance();
+    const req$ = editing
+      ? this.adminSvc.updateInsurance(editing.id, payload)
+      : this.adminSvc.createInsurance(payload);
+
+    req$.subscribe({
+      next: () => {
+        this.insuranceSaving.set(false);
+        this.showInsuranceModal.set(false);
+        this.snack.open(editing ? "Insurance updated." : "Insurance added.", "×", { duration: 2500 });
+        this.loadInsurances();
+      },
+      error: err => {
+        this.insuranceSaving.set(false);
+        this.insuranceError.set(err?.error?.message || "Could not save insurance.");
+      }
+    });
+  }
+
+  deleteInsurance(ins: Insurance): void {
+    if (!this.canManage() || !this.insurancesEnabled()) return;
+    if (!confirm(`Delete insurance "${ins.name}"?`)) return;
+    this.adminSvc.deleteInsurance(ins.id).subscribe({
+      next: () => {
+        this.snack.open("Insurance deleted.", "×", { duration: 2500 });
+        this.loadInsurances();
+      },
+      error: err => {
+        this.snack.open(err?.error?.message || "Could not delete insurance.", "×", { duration: 4000 });
+      }
+    });
+  }
+
+  openInsuranceLogs(ins: Insurance): void {
+    this.dialog.open(AuditLogsDialogComponent, {
+      width: "780px",
+      maxHeight: "82vh",
+      data: {
+        entityType: "INSURANCE",
+        entityId: ins.id,
+        title: `Insurance Audit Log — ${ins.name}`,
       }
     });
   }

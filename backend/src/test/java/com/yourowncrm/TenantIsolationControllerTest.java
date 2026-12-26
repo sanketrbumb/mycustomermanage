@@ -607,13 +607,179 @@ class TenantIsolationControllerTest {
         @SuppressWarnings("unchecked")
         Map<String, Boolean> initialMap = (Map<String, Boolean>) initial.get("features");
         assertEquals(false, initialMap.get("ADD_TIPS"));
+        assertEquals(false, initialMap.get("ENABLE_MEMBERSHIP"));
+        assertEquals(false, initialMap.get("ENABLE_INSURANCES"));
         assertEquals("SOAP", initial.get("visitNoteType"));
 
         assertThrows(org.springframework.web.server.ResponseStatusException.class,
                 () -> settingsCtrl.updateFeature(TOKEN_A, "ADD_TIPS", Map.of("enabled", true)));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> settingsCtrl.updateFeature(TOKEN_A, "ENABLE_MEMBERSHIP", Map.of("enabled", true)));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> settingsCtrl.updateFeature(TOKEN_A, "ENABLE_INSURANCES", Map.of("enabled", true)));
 
         assertThrows(org.springframework.web.server.ResponseStatusException.class,
                 () -> reminderAdminController.updateSmsSettings(TOKEN_A, Map.of("smsEnabled", true)));
+    }
+
+    @Test
+    void insuranceController_enforcesFeatureFlagPlanTypesTenantIsolationAndDeleteGuard() {
+        InsuranceRepository insRepo = mock(InsuranceRepository.class);
+        CustomerInsuranceRepository custInsRepo = mock(CustomerInsuranceRepository.class);
+        TenantFeatureRepository featureRepo = mock(TenantFeatureRepository.class);
+        var featureService = new com.yourowncrm.service.impl.TenantFeatureService(featureRepo, auditLogService);
+        var insCtrl = new InsuranceController(insRepo, custInsRepo, featureService, jwtProvider, auditLogService);
+
+        when(featureRepo.findByTenantIdAndFeatureKey(TENANT_A, com.yourowncrm.model.enums.TenantFeatureKey.ENABLE_INSURANCES.name()))
+                .thenReturn(Optional.empty());
+        assertThrows(BusinessException.class,
+                () -> insCtrl.list(TOKEN_A, false, ""));
+
+        TenantFeature enabledFeature = new TenantFeature();
+        enabledFeature.setTenantId(TENANT_A);
+        enabledFeature.setFeatureKey(com.yourowncrm.model.enums.TenantFeatureKey.ENABLE_INSURANCES.name());
+        enabledFeature.setEnabled(true);
+        when(featureRepo.findByTenantIdAndFeatureKey(TENANT_A, com.yourowncrm.model.enums.TenantFeatureKey.ENABLE_INSURANCES.name()))
+                .thenReturn(Optional.of(enabledFeature));
+
+        InsuranceController.InsuranceRequest badPlanReq = new InsuranceController.InsuranceRequest();
+        badPlanReq.setName("Acme Health");
+        badPlanReq.setPlanType("XX");
+        assertThrows(BusinessException.class, () -> insCtrl.create(TOKEN_A, badPlanReq));
+
+        InsuranceController.InsuranceRequest validReq = new InsuranceController.InsuranceRequest();
+        validReq.setName("Blue Shield");
+        validReq.setAddress1("100 Main St");
+        validReq.setCity("Austin");
+        validReq.setState("TX");
+        validReq.setZip("78701");
+        validReq.setPayerId("BS123");
+        validReq.setPlanType("mc");
+        when(insRepo.save(any(Insurance.class))).thenAnswer(inv -> {
+            Insurance saved = inv.getArgument(0);
+            org.springframework.test.util.ReflectionTestUtils.setField(saved, "id", 10L);
+            return saved;
+        });
+
+        var createdResp = insCtrl.create(TOKEN_A, validReq);
+        assertEquals(TENANT_A, createdResp.getBody().getTenantId());
+        assertEquals("MC", createdResp.getBody().getPlanType());
+        assertEquals("BS123", createdResp.getBody().getPayerId());
+
+        when(insRepo.findByIdAndTenantId(999L, TENANT_A)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () -> insCtrl.update(TOKEN_A, 999L, validReq));
+
+        Insurance existing = new Insurance();
+        existing.setTenantId(TENANT_A);
+        existing.setName("Blue Shield");
+        existing.setPlanType("MC");
+        org.springframework.test.util.ReflectionTestUtils.setField(existing, "id", 10L);
+        when(insRepo.findByIdAndTenantId(10L, TENANT_A)).thenReturn(Optional.of(existing));
+        when(custInsRepo.existsByTenantIdAndInsuranceId(TENANT_A, 10L)).thenReturn(true);
+        assertThrows(BusinessException.class, () -> insCtrl.delete(TOKEN_A, 10L));
+    }
+
+    @Test
+    void customerController_subscriberInsurancesEnforceTenantAndValidation() {
+        CustomerInsuranceRepository custInsRepo = mock(CustomerInsuranceRepository.class);
+        InsuranceRepository insRepo = mock(InsuranceRepository.class);
+        TenantFeatureRepository featureRepo = mock(TenantFeatureRepository.class);
+        var featureService = new com.yourowncrm.service.impl.TenantFeatureService(featureRepo, auditLogService);
+        var ctrl = new CustomerController(
+                customerRepo, pictureRepo, jwtProvider, auditLogService,
+                tenantEmailSettingsService, tenantSmsSettingsService,
+                custInsRepo, insRepo, featureService);
+
+        TenantFeature enabledFeature = new TenantFeature();
+        enabledFeature.setTenantId(TENANT_A);
+        enabledFeature.setFeatureKey(com.yourowncrm.model.enums.TenantFeatureKey.ENABLE_INSURANCES.name());
+        enabledFeature.setEnabled(true);
+        when(featureRepo.findByTenantIdAndFeatureKey(TENANT_A, com.yourowncrm.model.enums.TenantFeatureKey.ENABLE_INSURANCES.name()))
+                .thenReturn(Optional.of(enabledFeature));
+
+        Customer cust = new Customer();
+        cust.setId(5L);
+        cust.setTenantId(TENANT_A);
+        when(customerRepo.findByIdAndTenantId(5L, TENANT_A)).thenReturn(Optional.of(cust));
+
+        Insurance ins = new Insurance();
+        ins.setTenantId(TENANT_A);
+        ins.setName("Aetna");
+        ins.setPayerId("AET1");
+        ins.setPlanType("CI");
+        org.springframework.test.util.ReflectionTestUtils.setField(ins, "id", 20L);
+        when(insRepo.findByIdAndTenantId(20L, TENANT_A)).thenReturn(Optional.of(ins));
+
+        CustomerController.CustomerInsuranceRequest badDates = new CustomerController.CustomerInsuranceRequest();
+        badDates.setInsuranceId(20L);
+        badDates.setSubscriberId("SUB-1");
+        badDates.setCoverageStartDate(java.time.LocalDate.of(2026, 6, 1));
+        badDates.setCoverageEndDate(java.time.LocalDate.of(2026, 5, 1));
+        assertThrows(BusinessException.class, () -> ctrl.addInsurance(TOKEN_A, 5L, badDates));
+
+        CustomerController.CustomerInsuranceRequest valid = new CustomerController.CustomerInsuranceRequest();
+        valid.setInsuranceId(20L);
+        valid.setSubscriberId("SUB-100");
+        valid.setGroupId("GRP-9");
+        valid.setCoverageStartDate(java.time.LocalDate.of(2026, 1, 1));
+        valid.setCoverageEndDate(java.time.LocalDate.of(2026, 12, 31));
+        valid.setCopay(new java.math.BigDecimal("25"));
+        when(custInsRepo.save(any(CustomerInsurance.class))).thenAnswer(inv -> {
+            CustomerInsurance ci = inv.getArgument(0);
+            org.springframework.test.util.ReflectionTestUtils.setField(ci, "id", 77L);
+            return ci;
+        });
+
+        var resp = ctrl.addInsurance(TOKEN_A, 5L, valid);
+        assertEquals(77L, resp.getBody().get("id"));
+        assertEquals("Aetna", resp.getBody().get("insuranceName"));
+        assertEquals("CI", resp.getBody().get("planType"));
+        assertEquals("SUB-100", resp.getBody().get("subscriberId"));
+        assertEquals(new java.math.BigDecimal("25.00"), resp.getBody().get("copay"));
+
+        when(customerRepo.findByIdAndTenantId(888L, TENANT_A)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () -> ctrl.listInsurances(TOKEN_A, 888L));
+    }
+
+    @Test
+    void customerController_persistsConsentAndInactiveDatesAndCapturesUserInAuditLogs() {
+        Customer existing = new Customer();
+        existing.setId(12L);
+        existing.setTenantId(TENANT_A);
+        existing.setFirstName("Jane");
+        existing.setLastName("Doe");
+        existing.setPhone("555-0100");
+        existing.setActive(true);
+        existing.setConsentOnFile(false);
+
+        when(customerRepo.findByIdAndTenantId(12L, TENANT_A)).thenReturn(Optional.of(existing));
+        when(customerRepo.save(any(Customer.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CustomerUpdateRequest req = new CustomerUpdateRequest();
+        req.setFirstName("Jane");
+        req.setLastName("Doe");
+        req.setPhone("555-0100");
+        req.setConsentOnFile(true);
+        req.setConsentSignedDate(java.time.LocalDate.of(2026, 12, 20));
+        req.setActive(false);
+        req.setInactiveDate(java.time.LocalDate.of(2026, 12, 25));
+
+        Customer saved = customerController.update(TOKEN_A, 12L, req);
+
+        assertTrue(saved.isConsentOnFile());
+        assertEquals(java.time.LocalDate.of(2026, 12, 20), saved.getConsentSignedDate());
+        assertFalse(saved.isActive());
+        assertEquals(java.time.LocalDate.of(2026, 12, 25), saved.getInactiveDate());
+        assertEquals(42L, saved.getUpdatedBy());
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> newCap = ArgumentCaptor.forClass(Map.class);
+        verify(auditLogService).record(
+                eq(TENANT_A), eq("UPDATED"), eq("CUSTOMER"), eq(12L), eq(42L), anyMap(), newCap.capture());
+        assertEquals("true", newCap.getValue().get("consentOnFile"));
+        assertEquals("2026-12-20", newCap.getValue().get("consentSignedDate"));
+        assertEquals("false", newCap.getValue().get("active"));
+        assertEquals("2026-12-25", newCap.getValue().get("inactiveDate"));
     }
 
     @Test

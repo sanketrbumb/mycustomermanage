@@ -43,6 +43,36 @@ export interface DiscountCode {
   active: boolean;
 }
 
+export type InsurancePlanType = "CI" | "MC" | "MB";
+
+export interface Insurance {
+  id: number;
+  name: string;
+  address1?: string;
+  address2?: string;
+  city?: string;
+  state?: string;
+  zip?: string;
+  payerId?: string;
+  planType: InsurancePlanType;
+  active: boolean;
+}
+
+export interface CustomerInsurance {
+  id?: number;
+  customerId?: number;
+  insuranceId: number;
+  insuranceName: string;
+  payerId?: string;
+  planType?: string;
+  subscriberId: string;
+  groupId?: string;
+  coverageStartDate?: string | null;
+  coverageEndDate?: string | null;
+  copay: number;
+  active: boolean;
+}
+
 export interface VisitType {
   id: number;
   name: string;
@@ -97,10 +127,12 @@ export interface Customer {
   emergencyPhone?: string;
   allergies?: string;
   consentOnFile: boolean;
+  consentSignedDate?: string | null;
   optInEmail?: boolean;
   optInSms?: boolean;
   preferredLanguage?: string;
   active: boolean;
+  inactiveDate?: string | null;
 }
 
 export interface SupportedLanguage {

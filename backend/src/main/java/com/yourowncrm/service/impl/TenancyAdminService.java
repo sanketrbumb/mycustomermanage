@@ -94,6 +94,8 @@ public class TenancyAdminService {
             row.put("visitNoteType", t.getVisitNoteType());
             row.put("visitNoteTypeName", noteTypeNames.getOrDefault(t.getVisitNoteType(), t.getVisitNoteType()));
             row.put("addTipsEnabled", Boolean.TRUE.equals(features.get("ADD_TIPS")));
+            row.put("membershipEnabled", Boolean.TRUE.equals(features.get("ENABLE_MEMBERSHIP")));
+            row.put("insurancesEnabled", Boolean.TRUE.equals(features.get("ENABLE_INSURANCES")));
             row.put("smsEnabled", sms != null && sms.isSmsEnabled());
             row.put("contactName", profileData.getOrDefault("contactName", ""));
             row.put("contactEmail", profileData.getOrDefault("contactEmail", ""));

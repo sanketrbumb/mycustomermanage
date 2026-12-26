@@ -19,6 +19,8 @@ export interface TenancyTenantSummary {
   visitNoteType: string;
   visitNoteTypeName: string;
   addTipsEnabled: boolean;
+  membershipEnabled?: boolean;
+  insurancesEnabled?: boolean;
   smsEnabled: boolean;
   contactName?: string;
   contactEmail?: string;

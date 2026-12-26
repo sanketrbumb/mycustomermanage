@@ -27,10 +27,12 @@ public class Customer extends BaseEntity {
     @Column(columnDefinition="TEXT") private String allergies;
     @Column(name="medical_notes", columnDefinition="TEXT") private String medicalNotes;
     @Column(name="consent_on_file") private boolean consentOnFile = false;
+    @Column(name="consent_signed_date") private LocalDate consentSignedDate;
     @Column(name="opt_in_email") private boolean optInEmail = false;
     @Column(name="opt_in_sms") private boolean optInSms = false;
     @Column(name="preferred_language", length=10) private String preferredLanguage = "en";
     @Column(nullable=false) private boolean active = true;
+    @Column(name="inactive_date") private LocalDate inactiveDate;
 
     public Customer() {}
     public Long getId() { return id; }
@@ -77,6 +79,8 @@ public class Customer extends BaseEntity {
     public void setMedicalNotes(String v) { this.medicalNotes=v; }
     public boolean isConsentOnFile() { return consentOnFile; }
     public void setConsentOnFile(boolean v) { this.consentOnFile=v; }
+    public LocalDate getConsentSignedDate() { return consentSignedDate; }
+    public void setConsentSignedDate(LocalDate v) { this.consentSignedDate=v; }
     public boolean isOptInEmail() { return optInEmail; }
     public void setOptInEmail(boolean v) { this.optInEmail=v; }
     public boolean isOptInSms() { return optInSms; }
@@ -85,6 +89,8 @@ public class Customer extends BaseEntity {
     public void setPreferredLanguage(String v) { this.preferredLanguage=v; }
     public boolean isActive() { return active; }
     public void setActive(boolean v) { this.active=v; }
+    public LocalDate getInactiveDate() { return inactiveDate; }
+    public void setInactiveDate(LocalDate v) { this.inactiveDate=v; }
 
     // ── Audit fields ────────────────────────────────────────────
     @Column(name = "created_by", updatable = false) private Long createdBy;

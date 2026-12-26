@@ -95,7 +95,7 @@ public class SettingsController {
     }
 
     @GetMapping("/features")
-    @PreAuthorize("hasAnyAuthority('SETTINGS_VIEW','BILLING_VIEW','PAYMENT_COLLECT','PAYMENT_COLLECT_OWN','APPOINTMENT_VIEW_ANY','APPOINTMENT_VIEW_OWN','REPORT_VIEW','SCHEDULE_VIEW')")
+    @PreAuthorize("hasAnyAuthority('SETTINGS_VIEW','BILLING_VIEW','PAYMENT_COLLECT','PAYMENT_COLLECT_OWN','APPOINTMENT_VIEW_ANY','APPOINTMENT_VIEW_OWN','REPORT_VIEW','SCHEDULE_VIEW','CUSTOMER_VIEW','CUSTOMER_CREATE','CUSTOMER_EDIT','LIBRARY_VIEW','LIBRARY_MANAGE')")
     public Map<String, Object> getFeatures(@RequestHeader("Authorization") String token) {
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
         Map<String, Object> out = new LinkedHashMap<>();
@@ -120,9 +120,11 @@ public class SettingsController {
             @RequestHeader("Authorization") String token,
             @PathVariable String featureKey,
             @RequestBody Map<String, Object> req) {
-        if ("ADD_TIPS".equalsIgnoreCase(featureKey)) {
+        if ("ADD_TIPS".equalsIgnoreCase(featureKey)
+                || "ENABLE_MEMBERSHIP".equalsIgnoreCase(featureKey)
+                || "ENABLE_INSURANCES".equalsIgnoreCase(featureKey)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "Enable Tips is managed in Tenancy Admin and cannot be modified from CRM settings.");
+                    "This feature is managed in Tenancy Admin and cannot be modified from CRM settings.");
         }
         UUID tenantId = jwtProvider.getTenantId(token.substring(7));
         Long userId = jwtProvider.getUserId(token.substring(7));
