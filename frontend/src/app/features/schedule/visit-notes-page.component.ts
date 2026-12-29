@@ -250,32 +250,27 @@ export const unsavedVisitNotesGuard: CanDeactivateFn<VisitNotesPageComponent> = 
                               <td>
                                 <input type="number" step="0.1" min="0"
                                        class="form-control form-control-sm"
-                                       [(ngModel)]="notes.heightIn"
-                                       placeholder="e.g. 68"/>
+                                       [(ngModel)]="notes.heightIn"/>
                               </td>
                               <td>
                                 <input type="number" step="0.1" min="0"
                                        class="form-control form-control-sm"
-                                       [(ngModel)]="notes.weightLb"
-                                       placeholder="e.g. 160"/>
+                                       [(ngModel)]="notes.weightLb"/>
                               </td>
                               <td>
                                 <input type="number" step="0.1" min="0"
                                        class="form-control form-control-sm"
-                                       [(ngModel)]="notes.temperatureF"
-                                       placeholder="e.g. 98.6"/>
+                                       [(ngModel)]="notes.temperatureF"/>
                               </td>
                               <td>
                                 <input type="text" maxlength="32"
                                        class="form-control form-control-sm"
-                                       [(ngModel)]="notes.bloodPressure"
-                                       placeholder="e.g. 120/80"/>
+                                       [(ngModel)]="notes.bloodPressure"/>
                               </td>
                               <td>
                                 <input type="text" maxlength="16"
                                        class="form-control form-control-sm"
-                                       [(ngModel)]="notes.so2"
-                                       placeholder="e.g. 98%"/>
+                                       [(ngModel)]="notes.so2"/>
                               </td>
                               <td class="vn-bmi-cell">
                                 <span class="vn-bmi-value">{{ calculatedBmi() ?? "—" }}</span>
@@ -380,8 +375,7 @@ export const unsavedVisitNotesGuard: CanDeactivateFn<VisitNotesPageComponent> = 
                           <label class="form-label">Reason for Visit</label>
                           <textarea class="form-control vn-ta vn-expand" rows="2"
                                     [(ngModel)]="notes.reasonForVisit"
-                                    (input)="autoResize($event)"
-                                    placeholder="Reason for today's visit…"></textarea>
+                                    (input)="autoResize($event)"></textarea>
                         </div>
                       </div>
                     </section>
@@ -393,8 +387,7 @@ export const unsavedVisitNotesGuard: CanDeactivateFn<VisitNotesPageComponent> = 
                           <label class="form-label">Allergies</label>
                           <textarea class="form-control vn-ta vn-expand" rows="2"
                                     [(ngModel)]="notes.allergiesReaction"
-                                    (input)="autoResize($event)"
-                                    placeholder="Known allergies, sensitivities, or reactions observed…"></textarea>
+                                    (input)="autoResize($event)"></textarea>
                         </div>
                       </div>
                     </section>
@@ -411,8 +404,7 @@ export const unsavedVisitNotesGuard: CanDeactivateFn<VisitNotesPageComponent> = 
                           <label class="form-label">Treatment</label>
                           <textarea class="form-control vn-ta vn-expand" rows="3"
                                     [(ngModel)]="notes.treatment"
-                                    (input)="autoResize($event)"
-                                    placeholder="Procedures, therapies, modalities, or interventions performed…"></textarea>
+                                    (input)="autoResize($event)"></textarea>
                         </div>
                       </div>
                     </section>
@@ -435,15 +427,13 @@ export const unsavedVisitNotesGuard: CanDeactivateFn<VisitNotesPageComponent> = 
                           <textarea class="form-control vn-ta vn-expand" rows="1" [attr.maxlength]="chiefComplaintMaxChars"
                                     [(ngModel)]="notes.chiefComplaint"
                                     (paste)="onChiefComplaintPaste($event)"
-                                    (input)="autoResize($event)"
-                                    placeholder="Primary reason for today's visit…"></textarea>
+                                    (input)="autoResize($event)"></textarea>
                         </div>
                         <div class="form-group">
                           <label class="form-label">History</label>
                           <textarea class="form-control vn-ta vn-expand" rows="2"
                                     [(ngModel)]="notes.history"
-                                    (input)="autoResize($event)"
-                                    placeholder="History of present illness, symptom onset, duration, background…"></textarea>
+                                    (input)="autoResize($event)"></textarea>
                         </div>
                       </div>
                     </section>
@@ -455,8 +445,7 @@ export const unsavedVisitNotesGuard: CanDeactivateFn<VisitNotesPageComponent> = 
                           <label class="form-label">Observation Notes</label>
                           <textarea class="form-control vn-ta vn-expand" rows="2"
                                     [(ngModel)]="notes.objective"
-                                    (input)="autoResize($event)"
-                                    placeholder="Clinical observations, physical exam findings, vitals…"></textarea>
+                                    (input)="autoResize($event)"></textarea>
                         </div>
 
                         <ng-container [ngTemplateOutlet]="vitalsTableTpl"></ng-container>
@@ -465,8 +454,7 @@ export const unsavedVisitNotesGuard: CanDeactivateFn<VisitNotesPageComponent> = 
                           <label class="form-label">Allergies/Reaction</label>
                           <textarea class="form-control vn-ta vn-expand" rows="2"
                                     [(ngModel)]="notes.allergiesReaction"
-                                    (input)="autoResize($event)"
-                                    placeholder="Known allergies, sensitivities, or reactions observed…"></textarea>
+                                    (input)="autoResize($event)"></textarea>
                         </div>
                       </div>
                     </section>
@@ -554,8 +542,7 @@ export const unsavedVisitNotesGuard: CanDeactivateFn<VisitNotesPageComponent> = 
                         <label class="form-label">Assessment – Additional Clinical Notes</label>
                         <textarea class="form-control vn-ta vn-expand" rows="3"
                                   [(ngModel)]="notes.assessment"
-                                  (input)="autoResize($event)"
-                                  placeholder="Enter the provider's free-text assessment, clinical reasoning, and relevant findings…"></textarea>
+                                  (input)="autoResize($event)"></textarea>
                       </div>
                     </section>
 
@@ -569,30 +556,27 @@ export const unsavedVisitNotesGuard: CanDeactivateFn<VisitNotesPageComponent> = 
                           <label class="form-label">Treatment Provided</label>
                           <textarea class="form-control vn-ta vn-expand" rows="2"
                                     [(ngModel)]="notes.treatment"
-                                    (input)="autoResize($event)"
-                                    placeholder="Procedures, therapies, modalities, or interventions performed…"></textarea>
+                                    (input)="autoResize($event)"></textarea>
                         </div>
                         <div class="form-group">
                           <label class="form-label">Additional Notes</label>
                           <textarea class="form-control vn-ta vn-expand" rows="2"
                                     [(ngModel)]="notes.additionalNotes"
-                                    (input)="autoResize($event)"
-                                    placeholder="Products used, patient instructions, precautions, care plan…"></textarea>
+                                    (input)="autoResize($event)"></textarea>
                         </div>
                         <div class="vn-plan-row">
                           <div class="form-group" style="flex:1;">
                             <label class="form-label">Followup</label>
                             <textarea class="form-control vn-ta vn-expand" rows="1"
                                       [(ngModel)]="notes.followup"
-                                      (input)="autoResize($event)"
-                                      placeholder="Recommended next visit, home care exercises, follow-up interval…"></textarea>
+                                      (input)="autoResize($event)"></textarea>
                           </div>
                           <div class="form-group" style="width:130px;">
                             <label class="form-label">Initials</label>
                             <textarea class="form-control vn-ta vn-expand" rows="1" maxlength="10"
                                       [(ngModel)]="notes.therapistInitials"
                                       (input)="autoResize($event)"
-                                      placeholder="e.g. MJ" style="text-transform:uppercase;"></textarea>
+                                      style="text-transform:uppercase;"></textarea>
                           </div>
                         </div>
                       </div>
