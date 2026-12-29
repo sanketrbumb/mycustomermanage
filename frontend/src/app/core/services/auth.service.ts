@@ -17,6 +17,7 @@ export interface CurrentUser {
   canBookAppts: boolean;
   permissions: string[];  // Permission enum names from backend
   practiceName?: string;
+  practiceLogo?: string | null;
   idleTimeoutMinutes?: number;
 }
 
@@ -120,6 +121,18 @@ export class AuthService {
         window.location.assign("/login");
       }
     );
+  }
+
+  updatePracticeBranding(practiceName?: string, practiceLogo?: string | null): void {
+    const current = this._user();
+    if (!current) return;
+    const updated: CurrentUser = {
+      ...current,
+      practiceName: practiceName ?? current.practiceName,
+      practiceLogo: practiceLogo !== undefined ? practiceLogo : current.practiceLogo,
+    };
+    this._user.set(updated);
+    localStorage.setItem("current_user", JSON.stringify(updated));
   }
 
   getToken(): string | null { return this._token(); }

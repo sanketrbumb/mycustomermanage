@@ -284,60 +284,62 @@ import { environment } from "../../../../environments/environment";
                       </div>
                     </div>
 
-                    <!-- Appointment Reminder Opt-in -->
-                    <div style="margin-top: 14px; padding-top: 12px; border-top: 1px dashed #c3c6d6;">
+                    <!-- Appointment Notifications Opt-in -->
+                    <div style="margin-top: 12px; padding-top: 10px; border-top: 1px dashed #c3c6d6;">
                       <div style="font-size: 11px; font-weight: 700; color: #003d9b; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.05em;">
-                        Appointment Reminders
+                        Appointment Notifications
                       </div>
-                      <div style="display: flex; flex-direction: column; gap: 10px;">
-                        <div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: center;">
-                          <label class="checkbox-label" [style.opacity]="emailRemindersEnabled() ? '1' : '0.6'"
-                                 [style.cursor]="emailRemindersEnabled() ? 'pointer' : 'not-allowed'"
-                                 style="display: flex; align-items: center; gap: 6px; font-size: 13px;">
-                            <input type="checkbox" formControlName="optInEmail" />
-                            <span>Opt in to Email Reminders</span>
+                      <div class="reminder-optin-row">
+                        <label class="checkbox-label" [style.opacity]="emailRemindersEnabled() ? '1' : '0.6'"
+                               [style.cursor]="emailRemindersEnabled() ? 'pointer' : 'not-allowed'"
+                               style="display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; white-space: nowrap; flex-shrink: 0;">
+                          <input type="checkbox" formControlName="optInEmail" style="flex-shrink:0;" />
+                          <span>Opt in to Email</span>
+                        </label>
+
+                        <div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; flex-shrink: 0;">
+                          <label class="checkbox-label" [style.opacity]="smsRemindersEnabled() ? '1' : '0.6'"
+                                 [style.cursor]="smsRemindersEnabled() ? 'pointer' : 'not-allowed'"
+                                 style="display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; white-space: nowrap; flex-shrink: 0;">
+                            <input type="checkbox"
+                                   formControlName="optInSms"
+                                   (change)="onSmsOptInCheckboxChange($event)"
+                                   style="flex-shrink:0;" />
+                            <span>Opt in to SMS</span>
                           </label>
+                          <button type="button" class="sms-terms-link" (click)="openSmsConsentPopup()">
+                            Consent
+                            @if (smsConsentViewed()) {
+                              <span style="font-size:11px;color:#166534;font-weight:700;">✓</span>
+                            }
+                          </button>
+                        </div>
+                      </div>
+
+                      @if (!emailRemindersEnabled() || !smsRemindersEnabled()) {
+                        <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px;">
                           @if (!emailRemindersEnabled()) {
                             <span style="font-size: 11px; color: var(--ink-light);">
-                              (Enable Email Notifications under Settings → Email to activate)
+                              (Enable Email Notifications under Settings → Email)
+                            </span>
+                          }
+                          @if (!smsRemindersEnabled()) {
+                            <span style="font-size: 11px; color: var(--ink-light);">
+                              (Enable SMS Notifications under Settings → SMS)
                             </span>
                           }
                         </div>
-
-                        <div>
-                          <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
-                            <label class="checkbox-label" [style.opacity]="smsRemindersEnabled() ? '1' : '0.6'"
-                                   [style.cursor]="smsRemindersEnabled() ? 'pointer' : 'not-allowed'"
-                                   style="display: flex; align-items: center; gap: 6px; font-size: 13px;">
-                              <input type="checkbox"
-                                     formControlName="optInSms"
-                                     (change)="onSmsOptInCheckboxChange($event)" />
-                              <span>Opt in to SMS Reminders</span>
-                            </label>
-                            <button type="button" class="sms-terms-link" (click)="openSmsConsentPopup()">
-                              SMS Consent Terms
-                              @if (smsConsentViewed()) {
-                                <span style="font-size:11px;color:#166534;font-weight:700;">✓</span>
-                              }
-                            </button>
-                            @if (!smsRemindersEnabled()) {
-                              <span style="font-size: 11px; color: var(--ink-light);">
-                                (Enable SMS Notifications under Settings → SMS to activate)
-                              </span>
-                            }
-                          </div>
-                          @if (smsConsentPrompt()) {
-                            <div style="margin-top:4px;margin-left:22px;font-size:11.5px;color:#9a1f17;">
-                              {{ smsConsentPrompt() }}
-                            </div>
-                          }
+                      }
+                      @if (smsConsentPrompt()) {
+                        <div style="margin-top:4px;font-size:11.5px;color:#9a1f17;">
+                          {{ smsConsentPrompt() }}
                         </div>
-                      </div>
+                      }
 
                       @if (form.get('optInEmail')?.value || form.get('optInSms')?.value) {
-                        <div class="form-group" style="margin-top: 12px; width: 200px;">
-                          <label class="form-label">Reminder Language</label>
-                          <select class="form-control" formControlName="preferredLanguage">
+                        <div class="reminder-lang-row">
+                          <label class="form-label" for="customerReminderLang" style="margin:0;white-space:nowrap;">Reminder Language</label>
+                          <select id="customerReminderLang" class="form-control" formControlName="preferredLanguage" style="width:180px;">
                             @for (l of languages(); track l.code) {
                               <option [value]="l.code">{{ l.name }}</option>
                             }
@@ -391,7 +393,7 @@ import { environment } from "../../../../environments/environment";
 
                 @if (insurancesEnabled()) {
                   <!-- Insurance Section (Tenancy controlled) -->
-                  <div class="patient-section" style="margin-top:10px;">
+                  <div class="patient-section insurance-section" style="margin-top:10px;">
                     <div class="section-header-inline">
                       <div class="patient-section-title" style="margin-bottom:0;border-bottom:none;padding-bottom:0;">
                         Insurance ({{ customerInsurances().length }})
@@ -520,8 +522,8 @@ import { environment } from "../../../../environments/environment";
 
             <!-- Footer actions -->
             <div class="patient-footer">
-              <button class="btn btn-ghost" (click)="closeModal()">Cancel</button>
-              <button class="btn btn-primary" (click)="save()" [disabled]="saving()">
+              <button class="btn btn-ghost btn-sm" (click)="closeModal()">Cancel</button>
+              <button class="btn btn-primary btn-sm" (click)="save()" [disabled]="saving()">
                 {{ saving() ? "Saving…" : "Save Changes" }}
               </button>
             </div>
@@ -565,9 +567,10 @@ import { environment } from "../../../../environments/environment";
             <div class="form-group">
               <label class="form-label">Insurance Name *</label>
               <input class="form-control"
-                     [(ngModel)]="insuranceSearch"
+                     [ngModel]="insuranceSearch"
+                     (ngModelChange)="onInsuranceSearchChange($event)"
                      [ngModelOptions]="{ standalone: true }"
-                     placeholder="Search insurance by name, payer ID, or plan type…"/>
+                     placeholder="Search insurance name (supports * and ? wildcards, e.g. *aetna*, blue*cross)…"/>
 
               @if (selectedInsuranceOption(); as selIns) {
                 <div class="selected-ins-pill">
@@ -578,26 +581,32 @@ import { environment } from "../../../../environments/environment";
                 </div>
               }
 
-              <div class="ins-picker-list">
-                @for (ins of filteredAvailableInsurances(); track ins.id) {
-                  <button type="button"
-                          class="ins-picker-option"
-                          [class.selected]="insuranceForm.get('insuranceId')?.value === ins.id"
-                          (click)="selectInsuranceOption(ins)">
-                    <span class="ins-picker-name">{{ ins.name }}</span>
-                    <span class="ins-picker-meta">
-                      {{ ins.planType }}{{ ins.payerId ? " · Payer: " + ins.payerId : "" }}{{ insuranceLocationLabel(ins) }}
-                    </span>
-                  </button>
-                }
-                @if (!filteredAvailableInsurances().length) {
-                  <div style="padding:12px;font-size:12px;color:var(--ink-light);text-align:center;">
-                    No matching active insurances found. Add insurances under Admin → Library → Master Lists → Insurances.
-                  </div>
-                }
-              </div>
+              @if (showInsuranceSearchResults()) {
+                <div class="ins-picker-list">
+                  @for (ins of filteredAvailableInsurances(); track ins.id) {
+                    <button type="button"
+                            class="ins-picker-option"
+                            [class.selected]="insuranceForm.get('insuranceId')?.value === ins.id"
+                            (click)="selectInsuranceOption(ins)">
+                      <span class="ins-picker-name">{{ ins.name }}</span>
+                      <span class="ins-picker-meta">
+                        {{ ins.planType }}{{ ins.payerId ? " · Payer: " + ins.payerId : "" }}{{ insuranceLocationLabel(ins) }}
+                      </span>
+                    </button>
+                  }
+                  @if (!filteredAvailableInsurances().length) {
+                    <div style="padding:12px;font-size:12px;color:var(--ink-light);text-align:center;">
+                      No active insurances matched "{{ insuranceSearch.trim() }}". Check spelling or add under Admin → Library → Master Lists → Insurances.
+                    </div>
+                  }
+                </div>
+              } @else if (!selectedInsuranceOption()) {
+                <div style="margin-top:6px;font-size:12px;color:var(--ink-light);">
+                  Enter an insurance name to search (supports wildcards like <code>*</code> or <code>?</code>), then select from matching results.
+                </div>
+              }
               @if (insuranceForm.get("insuranceId")?.touched && insuranceForm.get("insuranceId")?.invalid) {
-                <div style="font-size:11px;color:var(--danger);margin-top:4px;">Please click an insurance above to select it.</div>
+                <div style="font-size:11px;color:var(--danger);margin-top:4px;">Please search and select an insurance above.</div>
               }
             </div>
 
@@ -862,6 +871,20 @@ import { environment } from "../../../../environments/environment";
       gap: 4px;
     }
     .sms-terms-link:hover { color: var(--jade-mid); }
+    .reminder-optin-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+    }
+    .reminder-lang-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 10px;
+      flex-wrap: wrap;
+    }
 
     /* Sections */
     .patient-section {
@@ -922,11 +945,11 @@ import { environment } from "../../../../environments/environment";
 
     /* Footer */
     .patient-footer {
-      padding: 14px 24px;
+      padding: 6px 16px;
       border-top: 1px solid #c3c6d6;
       display: flex;
       justify-content: flex-end;
-      gap: 10px;
+      gap: 8px;
       background: #faf9ff;
       flex-shrink: 0;
     }
@@ -950,16 +973,19 @@ import { environment } from "../../../../environments/environment";
     }
 
     /* Insurance Section & Popup */
+    .insurance-section {
+      padding: 10px 14px;
+    }
     .section-header-inline {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 8px;
+      margin-bottom: 4px;
     }
     .section-divider-thin {
       height: 1px;
       background: #e9edff;
-      margin-bottom: 12px;
+      margin-bottom: 8px;
     }
     .insurance-table-wrap {
       border: 1px solid #dce1f4;
@@ -1003,7 +1029,7 @@ import { environment } from "../../../../environments/environment";
       overflow: hidden;
     }
     .ins-modal-header {
-      padding: 16px 24px;
+      padding: 8px 16px;
       background: var(--jade);
       color: #ffffff;
       display: flex;
@@ -1013,7 +1039,7 @@ import { environment } from "../../../../environments/environment";
     }
     .ins-modal-title {
       font-family: var(--font-display);
-      font-size: 20px;
+      font-size: 16px;
       font-weight: 600;
       color: #ffffff;
     }
@@ -1021,7 +1047,7 @@ import { environment } from "../../../../environments/environment";
       background: none;
       border: none;
       color: #ffffff;
-      font-size: 20px;
+      font-size: 17px;
       cursor: pointer;
       line-height: 1;
       opacity: 0.9;
@@ -1114,6 +1140,7 @@ export class CustomerListComponent implements OnInit {
   insuranceError = signal("");
   insurancePrompt = signal("");
   insuranceSearch = "";
+  showInsuranceSearchResults = signal(false);
   selectedInsuranceOption = signal<Insurance | null>(null);
   private nextTempInsuranceId = -1;
 
@@ -1261,15 +1288,29 @@ export class CustomerListComponent implements OnInit {
     return nameParts.join(" ");
   }
 
+  onInsuranceSearchChange(value: string): void {
+    this.insuranceSearch = value ?? "";
+    const trimmed = this.insuranceSearch.trim();
+    this.showInsuranceSearchResults.set(trimmed.length > 0);
+    const currentSel = this.selectedInsuranceOption();
+    if (!trimmed || (currentSel && trimmed !== (currentSel.name ?? "").trim())) {
+      this.selectedInsuranceOption.set(null);
+      this.insuranceForm.patchValue({ insuranceId: null });
+    }
+  }
+
   filteredAvailableInsurances(): Insurance[] {
-    const q = this.insuranceSearch.trim().toLowerCase();
+    const q = this.insuranceSearch.trim();
+    if (!q) return [];
     const list = this.availableInsurances();
-    if (!q) return list;
-    return list.filter(i =>
-      (i.name ?? "").toLowerCase().includes(q)
-      || (i.payerId ?? "").toLowerCase().includes(q)
-      || (i.planType ?? "").toLowerCase().includes(q)
-    );
+    const regex = this.buildWildcardRegex(q);
+    return list.filter(i => regex.test(i.name ?? ""));
+  }
+
+  private buildWildcardRegex(pattern: string): RegExp {
+    const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+    const regexBody = escaped.replace(/\*/g, ".*").replace(/\?/g, ".");
+    return new RegExp(regexBody, "i");
   }
 
   doSearch() {
@@ -1432,7 +1473,7 @@ export class CustomerListComponent implements OnInit {
     if (input.checked && !this.smsConsentViewed()) {
       input.checked = false;
       this.form.patchValue({ optInSms: false });
-      const msg = "Please click and read SMS Consent Terms before opting in to SMS reminders.";
+      const msg = "Please click and read Consent before opting in to SMS reminders.";
       this.smsConsentPrompt.set(msg);
       this.snack.open(msg, "×", { duration: 4000 });
       return;
@@ -1460,6 +1501,7 @@ export class CustomerListComponent implements OnInit {
       this.editingInsuranceIndex.set(index);
       this.editingCustomerInsuranceId.set(policy.id && policy.id > 0 ? policy.id : null);
       this.insuranceSearch = policy.insuranceName ?? "";
+      this.showInsuranceSearchResults.set(false);
       this.selectedInsuranceOption.set({
         id: policy.insuranceId,
         name: policy.insuranceName,
@@ -1480,6 +1522,7 @@ export class CustomerListComponent implements OnInit {
       this.editingInsuranceIndex.set(null);
       this.editingCustomerInsuranceId.set(null);
       this.insuranceSearch = "";
+      this.showInsuranceSearchResults.set(false);
       this.selectedInsuranceOption.set(null);
       this.insuranceForm.reset({
         insuranceId: null,
@@ -1503,6 +1546,7 @@ export class CustomerListComponent implements OnInit {
     this.selectedInsuranceOption.set(ins);
     this.insuranceForm.patchValue({ insuranceId: ins.id });
     this.insuranceSearch = ins.name;
+    this.showInsuranceSearchResults.set(false);
   }
 
   closeInsurancePopup() {

@@ -4,6 +4,42 @@ Format: [Version] — Date — Description
 
 ---
 
+## [1.6.0] — 2026-12-26 — SOAP Notes Expansion, Allergy Carry-Forward, Schedule Context Menu & Appointment Details UI
+
+### Added
+- **Regular Notes Visit Note Type & Chronic ICD-10 Support** (`V54__regular_notes_and_chronic_diagnoses.sql`, `AppointmentNotes`, `AppointmentController`, `DiagnosisController`, `DiagnosisSearchService`, `DiagnosisCatalogImporter`, `VisitNotesPageComponent`)
+  - Seeded the **Regular Notes** (`REGULAR`) option in `visit_note_types` selectable under Tenancy Admin **Visit Note Type** settings.
+  - When a tenant is configured for **Regular Notes**, `VisitNotesPageComponent` renders **Reason for Visit** (`appointment_notes.reason_for_visit`), **Allergies**, **Vitals**, **Treatment**, and **Charges** using the same typography, expandable fields, right-panel summary, and fixed footer as SOAP Notes.
+  - Added `is_chronic` classification on `icd10_code_reference` and `appointment_note_diagnoses`.
+- **SOAP Visit Notes Vitals Subsection** (`V53__visit_notes_vitals.sql`, `AppointmentNotes`, `AppointmentController`, `VisitNotesPageComponent`)
+  - Added tabular **Vitals** capture directly under Observation Notes (Objective) with **Height (in)**, **Weight (lb)**, **Temperature (F)**, **BP**, **SO2**, and read-only auto-calculated **BMI** (`703 × weight (lb) ÷ height² (in²)`).
+  - Persisted all Vitals columns on `appointment_notes` with server-side validation and authoritative BMI computation on save.
+
+### Changed
+- **SOAP / Visit Notes UI & Allergy Logic** (`VisitNotesPageComponent`, `ShellComponent`, `AppointmentController`)
+  - Added a `SOAP Notes` sub-header row below the compact Visit Notes header.
+  - Replaced fixed single-line text inputs (`Chief Complaint`, `Followup`, `Initials`) with auto-expanding `<textarea>` inputs (`vn-expand` with `field-sizing: content` and input resize) so all SOAP note fields wrap onto new lines and grow vertically.
+  - Removed the `Subjective`, `Objective`, and `Plan` section headings while keeping **Assessment** above the ICD-10 Diagnoses section and renaming the treatment section heading to **Treatment Plan**.
+  - Updated `GET /api/appointments/customer/{customerId}/clinical-summary` (`AppointmentController`) and `VisitNotesPageComponent` so Visit Notes allergies automatically carry forward from the last visit to the next visit (`latestVisitAllergies`), and the right panel displays only the latest documented allergies (falling back to Patient Profile only when no Visit Note documents allergies).
+  - Added collapsible edge notches to both the left CRM sidebar (`ShellComponent`) and the Visit Notes sticky right panel (`VisitNotesPageComponent`) so clinicians can hide or restore either panel cleanly.
+  - Enforced Chief Complaint 300-character limit integrity: added a live counter, an explicit paste-overflow prompt (`ChiefComplaintLimitDialogComponent`: Cancel Paste, Keep First 300 Chars, or Keep 300 & Move Overflow to History) so pasted text is never silently truncated, backend length checks on `saveNotes` (`BusinessException` for `chiefComplaint > 300` or `therapistInitials > 10`), and prominent fixed error banners + toast alerts whenever any save fails.
+  - Increased contrast and weight across all SOAP Note labels, table headers, Vitals subsection headers, and section headings (`#111827`/`#0f2e24`, bold), and reduced the height of the fixed Visit Notes footer (`.vn-fixed-footer`).
+  - Redesigned the SOAP ICD-10 Diagnoses lookup table: placed the search bar directly inside the table below the header row, removed the validity/confirmation helper note, replaced the text **Remove** button with a trash icon button, and added a **Chronic** column displaying a checkmark (`✓`) for chronic diagnoses.
+- **Practice Logo Branding, Header & Login Page Display** (`Tenant`, `SettingsController`, `AuthMeController`, `PublicController`, `SettingsComponent`, `ShellComponent`, `LoginComponent`)
+  - Restored **Practice Logo** upload, live header preview, and removal under **Settings → General → Practice Branding**, backed by `tenants.logo_url` (`practiceLogo` across `/api/settings`, `/api/auth/me`, `/api/public/tenant-context`, and `/api/public/practice-name`).
+  - Displayed the configured Practice Logo on both the CRM top header (`.top-header`) and the login brand panel (`LoginComponent`), falling back to `✿` when no logo is set.
+  - Enforced strict pre-upload and server-side image validation (`SettingsComponent`, `SettingsController`): verifies MIME type, file extension, Base64 data URI structure, and binary magic-byte signatures (`PNG`, `JPEG`, `WebP`, `GIF` only) before uploading to or persisting in the backend.
+- **Schedule Context Menu** (`ScheduleComponent`)
+  - Added **Visit Notes** to the appointment right-click menu to navigate directly to `/appointments/:id/visit-notes`.
+- **Customer Detail Modal & Wildcard Insurance Search** (`CustomerListComponent`)
+  - Reduced the Customer Detail modal footer height (`patient-footer`) and tightened the Insurance section and modal header sizing (`ins-modal-header`).
+  - Renamed the notification subsection heading to **Appointment Notifications**, shortened the opt-in checkboxes to **Opt in to Email** and **Opt in to SMS**, renamed **SMS Consent Terms** to **Consent**, kept both opt-ins with **Consent** strictly on one horizontal row, and placed **Reminder Language** beside its dropdown control.
+  - Updated the Subscriber Insurance **+ Add** popup to hide the full insurance list initially and reveal matching options only after the user searches by insurance name using wildcard search (`*` and `?` supported).
+- **Appointment Details Modal** (`AppointmentDialogComponent`, `QuickPayDialogComponent`)
+  - Moved the **Date** field into the modal header bar, moved **Patient Name** to the top-left half-row displaying **Last name, First Name, Middle initial, and DOB**, placed **Location** side-by-side next to **Patient Name**, and displayed the payment type next to the paid amount after payment collection.
+
+---
+
 ## [1.5.0] — 2026-12-25 — Customer Profile Restructuring, Optional Membership & Subscriber Insurances
 
 ### Added

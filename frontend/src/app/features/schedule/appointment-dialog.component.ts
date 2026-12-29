@@ -28,28 +28,51 @@ import { Router } from "@angular/router";
       <div class="modal-header">
         <div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;">
           <h3>{{ data.appointment ? "Edit Appointment" : "New Appointment" }}</h3>
-          @if (data.appointment && headerCustomer()) {
-            <span style="font-size:14px;color:var(--ink-mid);font-weight:500;">
-              {{ formatCustomerName(headerCustomer()) }}
-              @if (formatDob(headerCustomer())) {
-                <span style="color:var(--ink-light);">· DOB {{ formatDob(headerCustomer()) }}</span>
-              }
-            </span>
-          }
         </div>
-        <button class="close-btn" (click)="cancel()">✕</button>
+        <div style="display:flex;align-items:center;gap:14px;">
+          <div style="display:flex;align-items:center;gap:6px;">
+            <label class="form-label" style="margin:0;white-space:nowrap;">Date *</label>
+            <input type="date" class="form-control" style="padding:4px 8px;font-size:13px;width:auto;"
+                   [formControl]="form.controls.apptDate" (change)="onDateOrResourceChange()"/>
+          </div>
+          <button class="close-btn" (click)="cancel()">✕</button>
+        </div>
       </div>
       <div class="modal-body">
         <form [formGroup]="form">
           <div class="g2">
 
-            <!-- Date — now first in the grid, swapped with Resource/Staff -->
+            <!-- Patient Name (Half row, top left) -->
             <div class="form-group">
-              <label class="form-label">Date *</label>
-              <input type="date" class="form-control" formControlName="apptDate" (change)="onDateOrResourceChange()"/>
+              <label class="form-label">Patient Name *</label>
+              <div style="position:relative;">
+                <input class="form-control" [formControl]="customerSearch"
+                       placeholder="Type name, phone, email, or DOB (YYYY-MM-DD)…"
+                       autocomplete="off"
+                       [readonly]="!!data.appointment"
+                       [style.background]="data.appointment ? 'var(--stone)' : ''"
+                       [style.cursor]="data.appointment ? 'not-allowed' : ''"
+                       [title]="data.appointment ? 'Patient cannot be changed once appointment is saved' : ''"
+                       (focus)="onCustFocus()"
+                       (blur)="onCustomerBlur()"/>
+                @if (!data.appointment && showCustomerDrop() && customerResults().length) {
+                  <div class="ac-dropdown">
+                    @for (c of customerResults(); track c.id) {
+                      <div class="ac-item" (mousedown)="selectCustomer(c)">
+                        <strong>{{ formatCustomerName(c) }}</strong>
+                        @if (formatDob(c)) { <span class="ac-sub">DOB {{ formatDob(c) }}</span> }
+                        <span class="ac-sub">{{ c.phone }} {{ c.email }}</span>
+                      </div>
+                    }
+                  </div>
+                }
+              </div>
+              @if (selectedCustomer()?.allergies) {
+                <div class="allergy-alert">⚠ Allergies/Notes: {{ selectedCustomer()!.allergies }}</div>
+              }
             </div>
 
-            <!-- Location — search box -->
+            <!-- Location (Half row, next to Patient Name) -->
             <div class="form-group">
               <label class="form-label">Location *</label>
               <div style="position:relative;">
@@ -65,35 +88,6 @@ import { Router } from "@angular/router";
                   </div>
                 }
               </div>
-            </div>
-
-            <!-- Customer autocomplete -->
-            <div class="form-group gfull">
-              <label class="form-label">Customer *</label>
-              <div style="position:relative;">
-                <input class="form-control" [formControl]="customerSearch"
-                       placeholder="Type name, phone, email, or DOB (YYYY-MM-DD)…"
-                       autocomplete="off"
-                       [readonly]="!!data.appointment"
-                       [style.background]="data.appointment ? 'var(--stone)' : ''"
-                       [style.cursor]="data.appointment ? 'not-allowed' : ''"
-                       [title]="data.appointment ? 'Patient cannot be changed once appointment is saved' : ''"
-                       (focus)="onCustFocus()"
-                       (blur)="onCustomerBlur()"/>
-                @if (!data.appointment && showCustomerDrop() && customerResults().length) {
-                  <div class="ac-dropdown">
-                    @for (c of customerResults(); track c.id) {
-                      <div class="ac-item" (mousedown)="selectCustomer(c)">
-                        <strong>{{ c.lastName }}, {{ c.firstName }}</strong>
-                        <span class="ac-sub">{{ c.phone }} {{ c.email }}</span>
-                      </div>
-                    }
-                  </div>
-                }
-              </div>
-              @if (selectedCustomer()?.allergies) {
-                <div class="allergy-alert">⚠ Allergies/Notes: {{ selectedCustomer()!.allergies }}</div>
-              }
             </div>
 
             <!-- Assigned Staff -->
@@ -199,7 +193,7 @@ import { Router } from "@angular/router";
                       [class.btn-success-solid]="!!paidAmount()"
                       style="width:100%;justify-content:center;">
                 @if (paidAmount()) {
-                  ✓ Paid {{ paidAmount() | currency }}
+                  ✓ Paid {{ paidAmount() | currency }}{{ paidMethod() ? " (" + formatPaymentMethod(paidMethod()) + ")" : "" }}
                 } @else {
                   💳 Collect Payment
                 }
@@ -302,6 +296,7 @@ export class AppointmentDialogComponent implements OnInit {
   saving = signal(false);
   checking = signal(false);
   paidAmount = signal<number | null>(null); // tracks whether payment was collected this session
+  paidMethod = signal<string | null>(null);
   private pendingPayload: any = null;  // stored when user sees warning and hits "Book Anyway"
 
   resourceTypeTag = signal("");
@@ -410,24 +405,37 @@ export class AppointmentDialogComponent implements OnInit {
     }
   }
 
-  /**
-   * Formats a customer's name as "LastName, FirstName" for the modal
-   * header. NOTE: the requirement also asked for a middle initial
-   * ("LastName, First Name, Middle initial"), but no middle name/initial
-   * field exists anywhere in this system — not in the database schema,
-   * the backend Customer entity, or the frontend Customer model. There is
-   * no data to display. Once a middle name field is added to the
-   * customer record, extend this method to include it.
-   */
   formatCustomerName(c: Customer | null): string {
     if (!c) return "";
-    return `${c.lastName}, ${c.firstName}`;
+    const mi = (c.middleName ?? "").trim();
+    const miPart = mi ? ` ${mi[0].toUpperCase()}.` : "";
+    return `${c.lastName}, ${c.firstName}${miPart}`;
   }
 
   formatDob(c: Customer | null): string {
     if (!c?.dob) return "";
     const d = new Date(c.dob + "T00:00:00");
     return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+  }
+
+  formatCustomerInputDisplay(c: Customer | null): string {
+    if (!c) return "";
+    const name = this.formatCustomerName(c);
+    const dob = this.formatDob(c);
+    return dob ? `${name} · DOB: ${dob}` : name;
+  }
+
+  formatPaymentMethod(method: string | null): string {
+    if (!method) return "";
+    switch (method.toUpperCase()) {
+      case "CASH": return "Cash";
+      case "CARD": return "Card";
+      case "CHECK": return "Check";
+      case "STRIPE_ONLINE": return "Stripe Online";
+      case "STRIPE_TERMINAL": return "Stripe Terminal";
+      case "OTHER": return "Other";
+      default: return method;
+    }
   }
 
   private patchFromAppointment() {
@@ -451,19 +459,23 @@ export class AppointmentDialogComponent implements OnInit {
     // Load any payment already collected for this appointment
     this.http.get<any>(`${environment.apiUrl}/appointments/${a.id}/payment`)
       .subscribe({
-        next: p => { if (p?.amount) this.paidAmount.set(Number(p.amount)); },
+        next: p => {
+          if (p?.amount) this.paidAmount.set(Number(p.amount));
+          if (p?.method) this.paidMethod.set(p.method);
+        },
         error: () => { /* 204 No Content = no payment, leave paidAmount null */ }
       });
 
     if (a.customerFullName) {
       this.customerSearch.setValue(a.customerFullName, { emitEvent: false });
       this.selectedCustomer.set({ id: a.customerId } as any);
-      // Fetch the full customer record (name parts + DOB) for the header
-      // display next to "Edit Appointment" — the appointment payload only
-      // carries customerFullName as a single pre-joined string, not DOB.
       if (a.customerId) {
         this.adminSvc.getCustomer(a.customerId).subscribe({
-          next: c => this.headerCustomer.set(c),
+          next: c => {
+            this.headerCustomer.set(c);
+            this.selectedCustomer.set(c);
+            this.customerSearch.setValue(this.formatCustomerInputDisplay(c), { emitEvent: false });
+          },
           error: () => this.headerCustomer.set(null),
         });
       }
@@ -611,7 +623,8 @@ export class AppointmentDialogComponent implements OnInit {
   selectCustomer(c: Customer) {
     if (this.data.appointment || !c.active) return;
     this.selectedCustomer.set(c);
-    this.customerSearch.setValue(c.lastName + ", " + c.firstName, { emitEvent: false });
+    this.headerCustomer.set(c);
+    this.customerSearch.setValue(this.formatCustomerInputDisplay(c), { emitEvent: false });
     this.form.patchValue({ customerId: c.id });
     this.showCustomerDrop.set(false);
     this.customerResults.set([]);
@@ -710,6 +723,7 @@ export class AppointmentDialogComponent implements OnInit {
                 // Give the freshly-opened instance its paid state —
                 // safe because afterOpened fires after construction.
                 reopened.componentInstance.paidAmount.set(result.amount);
+                reopened.componentInstance.paidMethod.set(result.method ?? null);
                 if (this.data.refreshSchedule) this.data.refreshSchedule();
               }
             }, 200);
@@ -1938,7 +1952,7 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
   closeDialog() {
     this.resetStripeUi();
     if (this.paymentSavedInSession) {
-      this.dialogRef.close({ paid: true, amount: this.postedPaidAmount, tipAmount: this.postedTipAmount });
+      this.dialogRef.close({ paid: true, amount: this.postedPaidAmount, tipAmount: this.postedTipAmount, method: this.method });
     } else {
       this.dialogRef.close();
     }
@@ -2152,7 +2166,7 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
           this.stripeVerifiedRef.set(res.transactionId ?? intentId);
           this.resetStripeUi();
           this.snack.open(`Stripe payment verified (${res.transactionId}).`, "×", { duration: 3500 });
-          this.dialogRef.close({ paid: true, amount: Number(res.amount ?? this.amount) });
+          this.dialogRef.close({ paid: true, amount: Number(res.amount ?? this.amount), method: this.method });
           return;
         }
         if (singleShot) {
@@ -2258,7 +2272,7 @@ export class QuickPayDialogComponent implements OnInit, OnDestroy {
       next: () => {
         this.saving.set(false);
         this.snack.open("Payment posted successfully.", "×", { duration: 3000 });
-        this.dialogRef.close({ paid: true, amount: total, tipAmount: tip });
+        this.dialogRef.close({ paid: true, amount: total, tipAmount: tip, method: this.method });
       },
       error: e => {
         this.saving.set(false);

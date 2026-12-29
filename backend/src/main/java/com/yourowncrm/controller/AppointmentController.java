@@ -176,6 +176,9 @@ public class AppointmentController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    private static final int MAX_CHIEF_COMPLAINT_CHARS = 300;
+    private static final int MAX_THERAPIST_INITIALS_CHARS = 10;
+
     @PostMapping("/{id}/notes")
     @Transactional
     @PreAuthorize("hasAnyAuthority('APPOINTMENT_EDIT_ANY','APPOINTMENT_EDIT_OWN')")
@@ -197,6 +200,37 @@ public class AppointmentController {
         if (req.getCustomerId() != null && !req.getCustomerId().equals(customerId)) {
             throw new BusinessException("Clinical notes patient ID does not match appointment patient.");
         }
+        if (req.getChiefComplaint() != null) {
+            int ccLen = req.getChiefComplaint().codePointCount(0, req.getChiefComplaint().length());
+            if (ccLen > MAX_CHIEF_COMPLAINT_CHARS) {
+                throw new BusinessException(
+                        "Chief Complaint exceeds the maximum allowed limit of "
+                        + MAX_CHIEF_COMPLAINT_CHARS + " characters (submitted " + ccLen
+                        + "). Shorten it or move extra details to History so no clinical data is truncated.");
+            }
+        }
+        if (req.getTherapistInitials() != null) {
+            int initLen = req.getTherapistInitials().codePointCount(0, req.getTherapistInitials().length());
+            if (initLen > MAX_THERAPIST_INITIALS_CHARS) {
+                throw new BusinessException(
+                        "Therapist Initials cannot exceed " + MAX_THERAPIST_INITIALS_CHARS + " characters.");
+            }
+        }
+        if (req.getHeightIn() != null && req.getHeightIn().compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException("Height (in) cannot be negative.");
+        }
+        if (req.getWeightLb() != null && req.getWeightLb().compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException("Weight (lb) cannot be negative.");
+        }
+        if (req.getTemperatureF() != null && req.getTemperatureF().compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException("Temperature (F) cannot be negative.");
+        }
+        if (req.getBloodPressure() != null && req.getBloodPressure().length() > 32) {
+            throw new BusinessException("BP cannot exceed 32 characters.");
+        }
+        if (req.getSo2() != null && req.getSo2().length() > 16) {
+            throw new BusinessException("SO2 cannot exceed 16 characters.");
+        }
 
         AppointmentNotes notes = notesRepo.findByAppointmentIdAndTenantIdAndCustomerId(id, tenantId, customerId)
                 .orElseGet(AppointmentNotes::new);
@@ -208,6 +242,7 @@ public class AppointmentController {
         String historyVal = req.getHistory() != null ? req.getHistory() : req.getSubjective();
         notes.setHistory(historyVal);
         notes.setSubjective(historyVal);
+        notes.setReasonForVisit(req.getReasonForVisit());
         notes.setObjective(req.getObjective());
         notes.setAllergiesReaction(req.getAllergiesReaction());
         notes.setAssessment(req.getAssessment());
@@ -218,6 +253,12 @@ public class AppointmentController {
         notes.setFollowup(req.getFollowup());
         notes.setProducts(req.getProducts());
         notes.setTherapistInitials(req.getTherapistInitials());
+        notes.setHeightIn(req.getHeightIn());
+        notes.setWeightLb(req.getWeightLb());
+        notes.setTemperatureF(req.getTemperatureF());
+        notes.setBloodPressure(req.getBloodPressure());
+        notes.setSo2(req.getSo2());
+        notes.setBmi(calculateBmi(req.getHeightIn(), req.getWeightLb()));
         String requestedType = req.getNoteType() != null && !req.getNoteType().isBlank()
                 ? req.getNoteType().trim().toUpperCase(java.util.Locale.ROOT)
                 : "SOAP";
@@ -235,6 +276,17 @@ public class AppointmentController {
             auditLogService.record(tenantId, isCreate ? "CREATED" : "UPDATED", "APPOINTMENT_NOTES", saved.getId(), userId, null, auditData);
         }
         return saved;
+    }
+
+    private BigDecimal calculateBmi(BigDecimal heightIn, BigDecimal weightLb) {
+        if (heightIn == null || weightLb == null
+                || heightIn.compareTo(BigDecimal.ZERO) <= 0
+                || weightLb.compareTo(BigDecimal.ZERO) <= 0) {
+            return null;
+        }
+        BigDecimal numerator = BigDecimal.valueOf(703).multiply(weightLb);
+        BigDecimal denominator = heightIn.multiply(heightIn);
+        return numerator.divide(denominator, 2, java.math.RoundingMode.HALF_UP);
     }
 
     // ── Appointment charges endpoints (tightly bound to tenantId + appointmentId + customerId) ──
@@ -408,34 +460,57 @@ public class AppointmentController {
             notesByApptId.putIfAbsent(n.getAppointmentId(), n);
         }
 
-        // 1. Collect all past allergies across patient profile + all visit notes (newest first, case-insensitive dedupe)
+        // 1. Collect ONLY the latest documented allergies from Visit Notes;
+        // fall back to Patient Profile only when no Visit Note documents allergies.
+        // Also track latestVisitAllergies from the most recent prior visit to carry forward.
         List<Map<String, String>> allergies = new ArrayList<>();
-        java.util.Set<String> seenAllergies = new java.util.HashSet<>();
+        String latestVisitAllergies = "";
 
-        if (customer.getAllergies() != null && !customer.getAllergies().isBlank()) {
-            String val = customer.getAllergies().trim();
-            seenAllergies.add(val.toLowerCase(java.util.Locale.ROOT));
-            allergies.add(Map.of("text", val, "source", "Patient Profile"));
-        }
         for (Appointment a : appointments) {
             AppointmentNotes n = notesByApptId.get(a.getId());
             if (n != null && n.getAllergiesReaction() != null && !n.getAllergiesReaction().isBlank()) {
                 String val = n.getAllergiesReaction().trim();
-                String key = val.toLowerCase(java.util.Locale.ROOT);
-                if (seenAllergies.add(key)) {
+                if (allergies.isEmpty()) {
                     allergies.add(Map.of(
                             "text", val,
                             "source", a.getApptDate() != null ? a.getApptDate().toString() : "Past Visit"));
                 }
-            }
-        }
-        for (AppointmentNotes n : allNotes) {
-            if (n.getAllergiesReaction() != null && !n.getAllergiesReaction().isBlank()) {
-                String val = n.getAllergiesReaction().trim();
-                if (seenAllergies.add(val.toLowerCase(java.util.Locale.ROOT))) {
-                    allergies.add(Map.of("text", val, "source", "Past Visit"));
+                if (latestVisitAllergies.isEmpty()) {
+                    boolean isExcludedCurrent = excludeAppointmentId != null && excludeAppointmentId.equals(a.getId());
+                    boolean isAfterExcluded = excludedAppt != null && excludedAppt.getApptDate() != null && a.getApptDate() != null
+                            && (a.getApptDate().isAfter(excludedAppt.getApptDate())
+                                || (a.getApptDate().equals(excludedAppt.getApptDate())
+                                    && excludedAppt.getStartTime() != null && a.getStartTime() != null
+                                    && a.getStartTime().isAfter(excludedAppt.getStartTime())));
+                    if (!isExcludedCurrent && !isAfterExcluded) {
+                        latestVisitAllergies = val;
+                    }
+                }
+                if (!allergies.isEmpty() && !latestVisitAllergies.isEmpty()) {
+                    break;
                 }
             }
+        }
+        if (allergies.isEmpty() || latestVisitAllergies.isEmpty()) {
+            for (AppointmentNotes n : allNotes) {
+                if (n.getAllergiesReaction() != null && !n.getAllergiesReaction().isBlank()) {
+                    String val = n.getAllergiesReaction().trim();
+                    if (allergies.isEmpty()) {
+                        allergies.add(Map.of("text", val, "source", "Past Visit"));
+                    }
+                    if (latestVisitAllergies.isEmpty()
+                            && (excludeAppointmentId == null || !excludeAppointmentId.equals(n.getAppointmentId()))) {
+                        latestVisitAllergies = val;
+                    }
+                    if (!allergies.isEmpty() && !latestVisitAllergies.isEmpty()) {
+                        break;
+                    }
+                }
+            }
+        }
+        if (allergies.isEmpty() && customer.getAllergies() != null && !customer.getAllergies().isBlank()) {
+            String val = customer.getAllergies().trim();
+            allergies.add(Map.of("text", val, "source", "Patient Profile"));
         }
 
         // 2. Summary from Last Visit (most recent prior visit with clinical content, exclusive of current visit)
@@ -455,7 +530,7 @@ public class AppointmentController {
             AppointmentNotes n = notesByApptId.get(a.getId());
             if (n == null) continue;
 
-            String complaint = firstNonBlank(n.getChiefComplaint(), n.getHistory(), n.getSubjective());
+            String complaint = firstNonBlank(n.getChiefComplaint(), n.getReasonForVisit(), n.getHistory(), n.getSubjective());
             String assessment = firstNonBlank(n.getAssessment());
             String treatment = firstNonBlank(n.getTreatment());
             String additional = firstNonBlank(n.getAdditionalNotes(), n.getPlan());
@@ -493,6 +568,7 @@ public class AppointmentController {
         Map<String, Object> out = new java.util.LinkedHashMap<>();
         out.put("customerId", customerId);
         out.put("allergies", allergies);
+        out.put("latestVisitAllergies", latestVisitAllergies);
         out.put("lastVisitSummary", lastVisitSummary);
         return out;
     }

@@ -3,6 +3,7 @@ import {
 } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
+import { Router } from "@angular/router";
 import { MatSnackBar, MatSnackBarModule } from "@angular/material/snack-bar";
 import { MatDialog, MatDialogModule } from "@angular/material/dialog";
 import { AppointmentService } from "../../core/services/appointment.service";
@@ -17,18 +18,18 @@ import { environment } from "../../../environments/environment";
 import { forkJoin, of } from "rxjs";
 import { catchError } from "rxjs/operators";
 
-const MONTHS     = ["January","February","March","April","May","June","July","August","September","October","November","December"];
-const WEEKDAYS   = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
-const DAYS_SHORT = ["Su","Mo","Tu","We","Th","Fr","Sa"];
-const ALL_HOURS  = Array.from({ length: 24 }, (_, i) => i); // 0-23
-const STAFF_COLORS = ["#5b6abf","#b06abf","#bf6a6a","#6abfb0","#8c6abf","#bf936a","#6a8cbf","#bf6a93"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const DAYS_SHORT = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+const ALL_HOURS = Array.from({ length: 24 }, (_, i) => i); // 0-23
+const STAFF_COLORS = ["#5b6abf", "#b06abf", "#bf6a6a", "#6abfb0", "#8c6abf", "#bf936a", "#6a8cbf", "#bf6a93"];
 const SLOT_OPTIONS = [5, 10, 15, 30, 60] as const;
 const SLOT_ROW_HEIGHT: Record<number, number> = {
   60: 60, // 1 slot/hr  -> 60 px/hr
   30: 40, // 2 slots/hr -> 80 px/hr
   15: 28, // 4 slots/hr -> 112 px/hr
   10: 24, // 6 slots/hr -> 144 px/hr
-  5:  22, // 12 slots/hr -> 264 px/hr
+  5: 22, // 12 slots/hr -> 264 px/hr
 };
 
 @Component({
@@ -350,6 +351,8 @@ const SLOT_ROW_HEIGHT: Record<number, number> = {
              (click)="$event.stopPropagation()">
           <div style="padding:9px 16px;cursor:pointer;font-size:13px;color:var(--ink-mid);"
                (click)="ctxEdit()">✏️ Edit</div>
+          <div style="padding:9px 16px;cursor:pointer;font-size:13px;color:var(--ink-mid);"
+               (click)="ctxVisitNotes()">📝 Visit Notes</div>
           <div style="height:1px;background:var(--stone-mid);margin:4px 0;"></div>
           <div style="padding:9px 16px;cursor:pointer;font-size:13px;color:var(--danger);"
                (click)="ctxCancel()">🚫 Cancel Appointment</div>
@@ -380,12 +383,12 @@ export class ScheduleComponent implements OnInit, OnDestroy {
   // appointments backed by state so they survive component destroy/recreate
   get appointments() { return this.state.appointments; }
   weekAppointments = signal<Appointment[]>([]);
-  loading          = signal(false);
+  loading = signal(false);
   private refreshTimer: any;
 
   // Track current date as signal so template updates reactively
   currentDateSig = signal(new Date());
-  miniCalMonth   = signal(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  miniCalMonth = signal(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   ctxMenu = signal<{ visible: boolean; x: number; y: number }>({ visible: false, x: 0, y: 0 });
   ctxApptId: number | null = null;
 
@@ -397,10 +400,10 @@ export class ScheduleComponent implements OnInit, OnDestroy {
   });
   activeStaff = computed(() => this.state.allUsers().filter(u => u.active && u.canBookAppts));
   visibleResourceList = computed(() => this.filteredResources().filter(r => this.state.visibleResources()[r.id]));
-  visibleStaffList    = computed(() => this.activeStaff().filter(s => this.state.visibleStaff()[s.id]));
+  visibleStaffList = computed(() => this.activeStaff().filter(s => this.state.visibleStaff()[s.id]));
   totalColumns = computed(() => this.visibleResourceList().length + this.visibleStaffList().length);
 
-  @ViewChild("dayScroll")  dayScroll?: ElementRef<HTMLDivElement>;
+  @ViewChild("dayScroll") dayScroll?: ElementRef<HTMLDivElement>;
   @ViewChild("weekScroll") weekScroll?: ElementRef<HTMLDivElement>;
   private pendingAutoScroll = true;
 
@@ -409,10 +412,10 @@ export class ScheduleComponent implements OnInit, OnDestroy {
   // start time (or 6:00 AM if none are configured).
   visibleHours = computed(() => ALL_HOURS);
 
-  slotOptions  = SLOT_OPTIONS;
+  slotOptions = SLOT_OPTIONS;
   slotHeightPx = computed(() => SLOT_ROW_HEIGHT[this.state.slotMinutes()] ?? 80);
-  pxPerHr      = computed(() => (60 / this.state.slotMinutes()) * this.slotHeightPx());
-  pxPerMin     = computed(() => this.pxPerHr() / 60);
+  pxPerHr = computed(() => (60 / this.state.slotMinutes()) * this.slotHeightPx());
+  pxPerMin = computed(() => this.pxPerHr() / 60);
 
   timeSlots = computed(() => {
     const step = this.state.slotMinutes();
@@ -423,12 +426,12 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     for (const h of this.visibleHours()) {
       for (let m = 0; m < 60; m += step) {
         slots.push({
-          key:           `${h}:${m}`,
-          hour:          h,
-          minute:        m,
-          timeStr:       `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`,
-          isHourStart:   m === 0,
-          isHourEnd:     m + step === 60,
+          key: `${h}:${m}`,
+          hour: h,
+          minute: m,
+          timeStr: `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`,
+          isHourStart: m === 0,
+          isHourEnd: m + step === 60,
           isHalfHourEnd: step < 30 && m + step === 30,
         });
       }
@@ -455,7 +458,7 @@ export class ScheduleComponent implements OnInit, OnDestroy {
   workingHoursMap = signal<Map<string, { start: number; end: number }>>(new Map());
 
   // Location color bands: key = 'RES_id' or 'STAFF_id', value = array of {start, end, color, locationName}
-  locationBands = signal<Map<string, Array<{start:number;end:number;color:string;solidColor:string;locationName:string}>>>(new Map());
+  locationBands = signal<Map<string, Array<{ start: number; end: number; color: string; solidColor: string; locationName: string }>>>(new Map());
 
   formattedDate = computed(() => {
     const d = this.currentDateSig();
@@ -472,7 +475,7 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     const today = new Date(), cur = this.currentDateSig();
     const firstDay = new Date(y, m, 1).getDay();
     const daysInMonth = new Date(y, m + 1, 0).getDate();
-    const daysInPrev  = new Date(y, m, 0).getDate();
+    const daysInPrev = new Date(y, m, 0).getDate();
     const apptDays = new Set<number>();
     for (const a of this.appointments()) {
       if (!a.apptDate) continue;
@@ -483,26 +486,26 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     }
     const cells: any[] = [];
     for (let i = firstDay - 1; i >= 0; i--)
-      cells.push({ key:`p${i}`, label: daysInPrev-i, day:null, month:m-1, year:y, otherMonth:true, isToday:false, isSelected:false, hasAppt:false });
+      cells.push({ key: `p${i}`, label: daysInPrev - i, day: null, month: m - 1, year: y, otherMonth: true, isToday: false, isSelected: false, hasAppt: false });
     for (let d = 1; d <= daysInMonth; d++) {
       cells.push({
-        key:`c${d}`, label:d, day:d, month:m, year:y, otherMonth:false,
-        isToday:    d===today.getDate()&&m===today.getMonth()&&y===today.getFullYear(),
-        isSelected: d===cur.getDate()&&m===cur.getMonth()&&y===cur.getFullYear(),
-        hasAppt:    apptDays.has(d)
+        key: `c${d}`, label: d, day: d, month: m, year: y, otherMonth: false,
+        isToday: d === today.getDate() && m === today.getMonth() && y === today.getFullYear(),
+        isSelected: d === cur.getDate() && m === cur.getMonth() && y === cur.getFullYear(),
+        hasAppt: apptDays.has(d)
       });
     }
-    const rem = cells.length%7===0?0:7-(cells.length%7);
+    const rem = cells.length % 7 === 0 ? 0 : 7 - (cells.length % 7);
     for (let d = 1; d <= rem; d++)
-      cells.push({ key:`n${d}`, label:d, day:null, month:m+1, year:y, otherMonth:true, isToday:false, isSelected:false, hasAppt:false });
+      cells.push({ key: `n${d}`, label: d, day: null, month: m + 1, year: y, otherMonth: true, isToday: false, isSelected: false, hasAppt: false });
     return cells;
   });
 
   miniCalDayClass(cell: any): string {
-    if (cell.otherMonth)             return 'day-other';
+    if (cell.otherMonth) return 'day-other';
     if (cell.isToday && cell.isSelected) return 'day-today-selected';
-    if (cell.isToday)                return 'day-today';
-    if (cell.isSelected)             return 'day-selected';
+    if (cell.isToday) return 'day-today';
+    if (cell.isSelected) return 'day-selected';
     return 'day-normal';
   }
 
@@ -512,15 +515,15 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     monday.setDate(base.getDate() - (dow === 0 ? 6 : dow - 1));
     return Array.from({ length: 7 }, (_, i) => {
       const d = new Date(monday); d.setDate(monday.getDate() + i);
-      return { date:d, dateStr:localDateStr(d), dow:DAYS_SHORT[d.getDay()], isToday:d.toDateString()===today.toDateString() };
+      return { date: d, dateStr: localDateStr(d), dow: DAYS_SHORT[d.getDay()], isToday: d.toDateString() === today.toDateString() };
     });
   });
 
-  weekEntity = computed((): { id:number; type:string; color:string }|null => {
+  weekEntity = computed((): { id: number; type: string; color: string } | null => {
     const rl = this.visibleResourceList(), sl = this.visibleStaffList();
-    if (rl.length+sl.length !== 1) return null;
-    if (rl.length===1) return { id:rl[0].id, type:"resource", color:rl[0].colorHex };
-    return { id:sl[0].id, type:"staff", color:this.staffColor(sl[0].id) };
+    if (rl.length + sl.length !== 1) return null;
+    if (rl.length === 1) return { id: rl[0].id, type: "resource", color: rl[0].colorHex };
+    return { id: sl[0].id, type: "staff", color: this.staffColor(sl[0].id) };
   });
 
   private closeCtxBound = () => this.closeCtx();
@@ -528,12 +531,13 @@ export class ScheduleComponent implements OnInit, OnDestroy {
   constructor(
     private apptSvc: AppointmentService,
     private adminSvc: AdminService,
-    public  state: ScheduleStateService,
+    public state: ScheduleStateService,
     private dialog: MatDialog,
     private snack: MatSnackBar,
     private http: HttpClient,
-    private zone: NgZone
-  ) {}
+    private zone: NgZone,
+    private router: Router
+  ) { }
 
   ngOnInit() {
     // Restore previously selected date/month from persistent state service
@@ -558,7 +562,7 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     this.adminSvc.getResources().subscribe(res => {
       this.state.resources.set(res);
       if (!this.state.initialized) {
-        const rv: Record<number,boolean> = {};
+        const rv: Record<number, boolean> = {};
         res.filter(r => r.active).forEach(r => { rv[r.id] = true; });
         this.state.visibleResources.set(rv);
       }
@@ -567,7 +571,7 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     this.adminSvc.getUsers().subscribe(users => {
       this.state.allUsers.set(users);
       if (!this.state.initialized) {
-        const sv: Record<number,boolean> = {};
+        const sv: Record<number, boolean> = {};
         users.filter(u => u.active && u.canBookAppts).forEach(u => { sv[u.id] = false; });
         this.state.visibleStaff.set(sv);
         this.state.initialized = true;
@@ -579,13 +583,13 @@ export class ScheduleComponent implements OnInit, OnDestroy {
 
   private loadWorkingHours() {
     const resources = this.state.resources();
-    const staff     = this.activeStaff();
+    const staff = this.activeStaff();
     if (!resources.length && !staff.length) return;
 
     type Entry = { key: string; entityType: string; entityId: number };
     const entries: Entry[] = [
-      ...resources.slice(0, 20).map(r => ({ key: 'RES_'   + r.id, entityType: 'RESOURCE', entityId: r.id })),
-      ...staff.slice(0, 20).map(s     => ({ key: 'STAFF_' + s.id, entityType: 'STAFF',    entityId: s.id })),
+      ...resources.slice(0, 20).map(r => ({ key: 'RES_' + r.id, entityType: 'RESOURCE', entityId: r.id })),
+      ...staff.slice(0, 20).map(s => ({ key: 'STAFF_' + s.id, entityType: 'STAFF', entityId: s.id })),
     ];
 
     const calls = entries.map(e =>
@@ -595,13 +599,13 @@ export class ScheduleComponent implements OnInit, OnDestroy {
 
     forkJoin(calls).subscribe(results => {
       const hoursMap = new Map<string, { start: number; end: number }>();
-      const bandsMap = new Map<string, Array<{start:number;end:number;color:string;solidColor:string;locationName:string}>>();
+      const bandsMap = new Map<string, Array<{ start: number; end: number; color: string; solidColor: string; locationName: string }>>();
 
       // Use the date currently shown on the schedule grid, not literally
       // "today" — so navigating to a different date shows that date's bands.
-      const viewDate    = this.state.currentDate;
+      const viewDate = this.state.currentDate;
       const viewDateStr = localDateStr(viewDate);
-      const dayName = ['SUNDAY','MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY'][viewDate.getDay()];
+      const dayName = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'][viewDate.getDay()];
 
       results.forEach((schedules, i) => {
         if (!schedules || !schedules.length) return;
@@ -612,7 +616,7 @@ export class ScheduleComponent implements OnInit, OnDestroy {
         const todayScheds = schedules.filter((s: any) => {
           if (!s.open || s.dayOfWeek?.toUpperCase() !== dayName) return false;
           if (s.startDate && viewDateStr < s.startDate) return false;
-          if (s.endDate   && viewDateStr > s.endDate)   return false;
+          if (s.endDate && viewDateStr > s.endDate) return false;
           return true;
         });
 
@@ -621,25 +625,25 @@ export class ScheduleComponent implements OnInit, OnDestroy {
         const allOpen = schedules.filter((s: any) => {
           if (!s.open) return false;
           if (s.startDate && viewDateStr < s.startDate) return false;
-          if (s.endDate   && viewDateStr > s.endDate)   return false;
+          if (s.endDate && viewDateStr > s.endDate) return false;
           return true;
         });
 
         const hasWorkingHoursSource = todayScheds.length ? todayScheds : allOpen;
         if (hasWorkingHoursSource.length) {
-          const starts = hasWorkingHoursSource.map((s: any) => parseInt((s.openTime  ?? "06:00").split(":")[0], 10));
-          const ends   = hasWorkingHoursSource.map((s: any) => parseInt((s.closeTime ?? "19:00").split(":")[0], 10));
+          const starts = hasWorkingHoursSource.map((s: any) => parseInt((s.openTime ?? "06:00").split(":")[0], 10));
+          const ends = hasWorkingHoursSource.map((s: any) => parseInt((s.closeTime ?? "19:00").split(":")[0], 10));
           hoursMap.set(key, { start: Math.min(...starts), end: Math.max(...ends) });
         }
 
         // Location color bands for TODAY only — locationColor now comes
         // directly from the backend DTO (no client-side lookup needed)
-        const bands: Array<{start:number;end:number;color:string;solidColor:string;locationName:string}> = [];
+        const bands: Array<{ start: number; end: number; color: string; solidColor: string; locationName: string }> = [];
         todayScheds.forEach((s: any) => {
           if (s.locationColor) {
             bands.push({
-              start: parseInt((s.openTime  ?? "07:00").split(":")[0]),
-              end:   parseInt((s.closeTime ?? "19:00").split(":")[0]),
+              start: parseInt((s.openTime ?? "07:00").split(":")[0]),
+              end: parseInt((s.closeTime ?? "19:00").split(":")[0]),
               color: s.locationColor + '2a',  // ~16% opacity background fill
               solidColor: s.locationColor,     // full color for left border
               locationName: s.locationName ?? "Location"
@@ -693,7 +697,7 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     this.loading.set(true);
     const date = localDateStr(this.state.currentDate);
     this.apptSvc.getDailySchedule(date, undefined).subscribe({
-      next: a  => { this.appointments.set(a); this.loading.set(false); },
+      next: a => { this.appointments.set(a); this.loading.set(false); },
       error: () => this.loading.set(false)
     });
     // Recompute location color bands for the NEWLY VIEWED date — previously
@@ -715,8 +719,8 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     let loaded = 0;
     days.forEach(day => {
       this.apptSvc.getDailySchedule(day.dateStr, undefined).subscribe({
-        next: a  => { results.push(...a); loaded++; if (loaded===7) { this.weekAppointments.set(results); this.loading.set(false); } },
-        error: () => { loaded++; if (loaded===7) this.loading.set(false); }
+        next: a => { results.push(...a); loaded++; if (loaded === 7) { this.weekAppointments.set(results); this.loading.set(false); } },
+        error: () => { loaded++; if (loaded === 7) this.loading.set(false); }
       });
     });
   }
@@ -745,7 +749,7 @@ export class ScheduleComponent implements OnInit, OnDestroy {
 
   miniCalNav(dir: number) {
     const m = this.miniCalMonth();
-    this.miniCalMonth.set(new Date(m.getFullYear(), m.getMonth()+dir, 1));
+    this.miniCalMonth.set(new Date(m.getFullYear(), m.getMonth() + dir, 1));
   }
 
   setView(v: string) {
@@ -770,12 +774,12 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     this.state.selectedLocationId = lId;
     // Keep ALL resources visible — location filter only narrows sidebar list
     // but does NOT remove appointments that are already on the grid
-    const v: Record<number,boolean> = { ...this.state.visibleResources() };
+    const v: Record<number, boolean> = { ...this.state.visibleResources() };
     if (lId !== null) {
       // For resources not at this location, uncheck but keep in map
       this.state.resources().forEach(r => {
         if (r.active && r.locationId !== lId) v[r.id] = false;
-        if (r.active && r.locationId === lId)  v[r.id] = true;
+        if (r.active && r.locationId === lId) v[r.id] = true;
       });
     } else {
       // All locations — restore all active resources as visible
@@ -787,9 +791,9 @@ export class ScheduleComponent implements OnInit, OnDestroy {
 
   // ── Sidebar ───────────────────────────────────────────────────
   toggleResource(id: number, on: boolean) { this.state.visibleResources.set({ ...this.state.visibleResources(), [id]: on }); this.scrollToStartHour(); }
-  toggleStaff(id: number, on: boolean)    { this.state.visibleStaff.set({ ...this.state.visibleStaff(), [id]: on }); this.scrollToStartHour(); }
-  selectAllRes(on: boolean)   { const v={...this.state.visibleResources()}; this.filteredResources().forEach(r=>{v[r.id]=on;}); this.state.visibleResources.set(v); this.scrollToStartHour(); }
-  selectAllStaff(on: boolean) { const v={...this.state.visibleStaff()};    this.activeStaff().forEach(s=>{v[s.id]=on;});          this.state.visibleStaff.set(v); this.scrollToStartHour(); }
+  toggleStaff(id: number, on: boolean) { this.state.visibleStaff.set({ ...this.state.visibleStaff(), [id]: on }); this.scrollToStartHour(); }
+  selectAllRes(on: boolean) { const v = { ...this.state.visibleResources() }; this.filteredResources().forEach(r => { v[r.id] = on; }); this.state.visibleResources.set(v); this.scrollToStartHour(); }
+  selectAllStaff(on: boolean) { const v = { ...this.state.visibleStaff() }; this.activeStaff().forEach(s => { v[s.id] = on; }); this.state.visibleStaff.set(v); this.scrollToStartHour(); }
 
   // ── Appointment filters ──────────────────────────────────────────────────────
   // An appointment appears under the entity that was selected as the booking
@@ -820,9 +824,9 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     const overlaps = appointments.filter(b => {
       if (b.id === appt.id) return false;
       const aStart = this.timeToMin(appt.startTime);
-      const aEnd   = aStart + (appt.durationMin ?? 60);
+      const aEnd = aStart + (appt.durationMin ?? 60);
       const bStart = this.timeToMin(b.startTime);
-      const bEnd   = bStart + (b.durationMin ?? 60);
+      const bEnd = bStart + (b.durationMin ?? 60);
       return aStart < bEnd && bStart < aEnd;  // overlap condition
     });
 
@@ -830,12 +834,12 @@ export class ScheduleComponent implements OnInit, OnDestroy {
 
     // Sort all overlapping appointments (including this one) by id for stable ordering
     const group = [appt, ...overlaps].sort((a, b) => a.id - b.id);
-    const slot  = group.findIndex(a => a.id === appt.id);
+    const slot = group.findIndex(a => a.id === appt.id);
     const total = group.length;
-    const pct   = 100 / total;
-    const gap   = 2;
+    const pct = 100 / total;
+    const gap = 2;
     return {
-      left:  `calc(${slot * pct}% + ${gap}px)`,
+      left: `calc(${slot * pct}% + ${gap}px)`,
       width: `calc(${pct}% - ${gap * 2}px)`
     };
   }
@@ -849,59 +853,59 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     const entity = this.weekEntity(); if (!entity) return [];
     return this.weekAppointments().filter(a => {
       if (a.apptDate !== dateStr) return false;
-      return entity.type==="resource" ? a.resourceId===entity.id : (a.staffResourceId===entity.id||a.staffId===entity.id);
+      return entity.type === "resource" ? a.resourceId === entity.id : (a.staffResourceId === entity.id || a.staffId === entity.id);
     });
   }
 
   // ── Pixel math — relative to visibleHours start ──────────────
   apptTop(a: Appointment): number {
     if (!a.startTime) return 0;
-    const [h,m] = a.startTime.split(":").map(Number);
+    const [h, m] = a.startTime.split(":").map(Number);
     const startHour = this.visibleHours()[0] ?? 0;
     return Math.round(((h - startHour) * 60 + m) * this.pxPerMin());
   }
   apptHeight(a: Appointment): number { return Math.max(18, Math.round((a.durationMin ?? 60) * this.pxPerMin())); }
-  formatHour(h: number): string { return h===0?"12 AM":h<12?`${h} AM`:h===12?"12 PM":`${h-12} PM`; }
-  staffColor(id: number): string { return STAFF_COLORS[Math.abs(id*7)%STAFF_COLORS.length]; }
-  initials(u: User): string { return ((u.firstName?.[0]??'')+(u.lastName?.[0]??'')).toUpperCase(); }
+  formatHour(h: number): string { return h === 0 ? "12 AM" : h < 12 ? `${h} AM` : h === 12 ? "12 PM" : `${h - 12} PM`; }
+  staffColor(id: number): string { return STAFF_COLORS[Math.abs(id * 7) % STAFF_COLORS.length]; }
+  initials(u: User): string { return ((u.firstName?.[0] ?? '') + (u.lastName?.[0] ?? '')).toUpperCase(); }
 
   // ── Modal ─────────────────────────────────────────────────────
-  openApptModal(resourceId?: number|null, staffId?: number|null, timeStr?: string|null, appt?: Appointment) {
+  openApptModal(resourceId?: number | null, staffId?: number | null, timeStr?: string | null, appt?: Appointment) {
     (document.activeElement as HTMLElement)?.blur();
     this.dialog.open(AppointmentDialogComponent, {
       width: "720px",
       data: {
-        appointment:     appt,
-        resourceId:      resourceId ?? null,
-        staffId:         staffId    ?? null,
-        defaultDate:     localDateStr(this.state.currentDate),
-        defaultTime:     timeStr ?? undefined,
+        appointment: appt,
+        resourceId: resourceId ?? null,
+        staffId: staffId ?? null,
+        defaultDate: localDateStr(this.state.currentDate),
+        defaultTime: timeStr ?? undefined,
         activeResources: this.filteredResources(),
-        activeStaff:     this.activeStaff(),
-        allStaff:        this.state.allUsers(),
-        locations:       this.state.locations(),
+        activeStaff: this.activeStaff(),
+        allStaff: this.state.allUsers(),
+        locations: this.state.locations(),
         refreshSchedule: () => this.loadSchedule(),
       },
       disableClose: true,
     }).afterClosed().subscribe(saved => { if (saved) this.loadSchedule(); });
   }
 
-  openApptModalWeek(dateStr: string, timeStr?: string|null, appt?: Appointment) {
+  openApptModalWeek(dateStr: string, timeStr?: string | null, appt?: Appointment) {
     const entity = this.weekEntity();
     if (!entity && !appt) return;
     (document.activeElement as HTMLElement)?.blur();
     this.dialog.open(AppointmentDialogComponent, {
       width: "720px",
       data: {
-        appointment:     appt,
-        resourceId:      entity?.type==="resource" ? entity.id : null,
-        staffId:         entity?.type==="staff"    ? entity.id : null,
-        defaultDate:     dateStr,
-        defaultTime:     timeStr ?? undefined,
+        appointment: appt,
+        resourceId: entity?.type === "resource" ? entity.id : null,
+        staffId: entity?.type === "staff" ? entity.id : null,
+        defaultDate: dateStr,
+        defaultTime: timeStr ?? undefined,
         activeResources: this.filteredResources(),
-        activeStaff:     this.activeStaff(),
-        allStaff:        this.state.allUsers(),
-        locations:       this.state.locations(),
+        activeStaff: this.activeStaff(),
+        allStaff: this.state.allUsers(),
+        locations: this.state.locations(),
         refreshSchedule: () => this.loadWeekSchedule(),
       },
       disableClose: true,
@@ -909,8 +913,8 @@ export class ScheduleComponent implements OnInit, OnDestroy {
   }
 
   // ── Context menu ──────────────────────────────────────────────
-  onCtxMenu(e: MouseEvent, a: Appointment) { e.preventDefault(); e.stopPropagation(); this.ctxApptId=a.id; this.ctxMenu.set({visible:true,x:e.clientX,y:e.clientY}); }
-  getBands(key: string): Array<{start:number;end:number;color:string;solidColor:string;locationName:string}> {
+  onCtxMenu(e: MouseEvent, a: Appointment) { e.preventDefault(); e.stopPropagation(); this.ctxApptId = a.id; this.ctxMenu.set({ visible: true, x: e.clientX, y: e.clientY }); }
+  getBands(key: string): Array<{ start: number; end: number; color: string; solidColor: string; locationName: string }> {
     return this.locationBands().get(key) ?? [];
   }
 
@@ -923,18 +927,27 @@ export class ScheduleComponent implements OnInit, OnDestroy {
     return (endHour - startHour) * this.pxPerHr();
   }
 
-  closeCtx() { this.ctxMenu.set({visible:false,x:0,y:0}); }
+  closeCtx() { this.ctxMenu.set({ visible: false, x: 0, y: 0 }); }
   ctxEdit() {
-    const a = [...this.appointments(), ...this.weekAppointments()].find(x=>x.id===this.ctxApptId);
-    if (a) this.openApptModal(null,null,null,a);
+    const a = [...this.appointments(), ...this.weekAppointments()].find(x => x.id === this.ctxApptId);
+    if (a) this.openApptModal(null, null, null, a);
     this.closeCtx();
+  }
+  ctxVisitNotes() {
+    const a = [...this.appointments(), ...this.weekAppointments()].find(x => x.id === this.ctxApptId);
+    this.closeCtx();
+    if (a) {
+      this.router.navigate(["/appointments", a.id, "visit-notes"], {
+        queryParams: a.customerId ? { customerId: a.customerId } : undefined
+      });
+    }
   }
   ctxCancel() {
     if (!this.ctxApptId) return;
     if (!confirm("Cancel this appointment?")) { this.closeCtx(); return; }
     this.apptSvc.cancel(this.ctxApptId).subscribe({
-      next:()=>{this.snack.open("Cancelled.","×",{duration:2500});this.loadSchedule();},
-      error:e=>this.snack.open(e.error?.message??"Error","×",{duration:3000})
+      next: () => { this.snack.open("Cancelled.", "×", { duration: 2500 }); this.loadSchedule(); },
+      error: e => this.snack.open(e.error?.message ?? "Error", "×", { duration: 3000 })
     });
     this.closeCtx();
   }

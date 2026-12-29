@@ -82,6 +82,7 @@ public class AuthMeController {
         out.put("canBookAppts",       user.isCanBookAppts());
         out.put("permissions",        permissions);
         out.put("practiceName",       tenant.getName());
+        out.put("practiceLogo",       tenant.getLogoUrl());
         out.put("idleTimeoutMinutes", tenant.getIdleTimeoutMinutes());
         return out;
     }

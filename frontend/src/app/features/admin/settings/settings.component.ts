@@ -1,4 +1,4 @@
-import { Component, OnInit, signal, computed } from "@angular/core";
+import { Component, NgZone, OnInit, signal, computed } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { ActivatedRoute, RouterLink } from "@angular/router";
@@ -78,6 +78,39 @@ const NAV_DEFAULTS = [
               <div class="form-group">
                 <label class="form-label">Practice Name</label>
                 <input class="form-control" [(ngModel)]="practiceName"/>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Practice Logo (Header Display)</label>
+                <div class="logo-branding-row">
+                  <div class="logo-header-preview" title="Header preview">
+                    @if (practiceLogo()) {
+                      <img [src]="practiceLogo()!" alt="Practice logo preview" />
+                    } @else {
+                      <span class="logo-preview-fallback">✿</span>
+                    }
+                    <span class="logo-preview-name">{{ practiceName || "Your Own CRM" }}</span>
+                  </div>
+                  <div class="logo-actions">
+                    <input #logoInput type="file"
+                           accept="image/png,image/jpeg,image/webp,image/gif"
+                           style="display:none;"
+                           (change)="onLogoFileSelected($event, logoInput)" />
+                    <button type="button" class="btn btn-outline btn-sm" (click)="logoInput.click()" [disabled]="savingLogo() || saving()">
+                      {{ savingLogo() ? "Uploading…" : (practiceLogo() ? "Change Logo" : "Upload Logo") }}
+                    </button>
+                    @if (practiceLogo()) {
+                      <button type="button" class="btn btn-ghost btn-sm" (click)="removeLogo()" [disabled]="savingLogo() || saving()" style="color:var(--danger);">
+                        Remove
+                      </button>
+                    }
+                  </div>
+                </div>
+                @if (logoError()) {
+                  <div style="font-size:11.5px;color:#9a1f17;font-weight:600;margin-top:4px;">{{ logoError() }}</div>
+                }
+                <div style="font-size:11px;color:var(--ink-light);margin-top:4px;">
+                  Displays in the top header (max 160 × 38 px; automatically scaled up to 240 × 76 px for crisp header display. PNG, JPG, WebP, or GIF, up to 2 MB).
+                </div>
               </div>
             </div>
 
@@ -528,6 +561,43 @@ const NAV_DEFAULTS = [
 
     .sect { color:var(--jade); margin-bottom:14px; font-size:14px; }
     .g2   { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+    .logo-branding-row { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+    .logo-header-preview {
+      height:46px;
+      padding:4px 12px;
+      background:var(--jade);
+      border-radius:var(--radius);
+      display:inline-flex;
+      align-items:center;
+      gap:10px;
+      max-width:260px;
+      overflow:hidden;
+    }
+    .logo-header-preview img {
+      height:34px;
+      max-width:140px;
+      width:auto;
+      object-fit:contain;
+      border-radius:4px;
+      display:block;
+      flex-shrink:0;
+    }
+    .logo-preview-fallback {
+      width:28px; height:28px;
+      background:var(--gold);
+      border-radius:6px;
+      display:inline-flex; align-items:center; justify-content:center;
+      font-size:14px; flex-shrink:0;
+    }
+    .logo-preview-name {
+      color:#fff;
+      font-family:var(--font-display);
+      font-size:15px;
+      white-space:nowrap;
+      overflow:hidden;
+      text-overflow:ellipsis;
+    }
+    .logo-actions { display:flex; align-items:center; gap:6px; }
 
     .group-title { font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.08em;
                    color:var(--jade); padding-bottom:6px; margin-bottom:10px;
@@ -544,6 +614,9 @@ export class SettingsComponent implements OnInit {
 
   // General
   practiceName       = "Your Own CRM";
+  practiceLogo       = signal<string | null>(null);
+  savingLogo         = signal(false);
+  logoError          = signal("");
   idleTimeoutMinutes = 60;
   // Security
   minPassword = 6;
@@ -615,7 +688,8 @@ export class SettingsComponent implements OnInit {
     public  navLabels: NavLabelService,
     private adminSvc:  AdminService,
     private billingSvc: BillingService,
-    private route: ActivatedRoute
+    private route: ActivatedRoute,
+    private ngZone: NgZone
   ) {
     // Initialise drafts from current overrides
     NAV_DEFAULTS.forEach(d => {
@@ -643,6 +717,7 @@ export class SettingsComponent implements OnInit {
       next: res => {
         this.loading.set(false);
         this.practiceName       = res.practiceName;
+        this.practiceLogo.set(res.practiceLogo ?? null);
         this.minPassword        = res.minPasswordLength;
         this.maxFails           = res.maxFailedLogins;
         this.idleTimeoutMinutes = res.idleTimeoutMinutes ?? 60;
@@ -654,10 +729,222 @@ export class SettingsComponent implements OnInit {
     });
   }
 
+  private readonly ALLOWED_IMAGE_MIME = new Set([
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/webp",
+    "image/gif",
+  ]);
+  private readonly ALLOWED_IMAGE_EXT = /\.(png|jpe?g|webp|gif)$/i;
+
+  private detectImageFormatFromBytes(bytes: Uint8Array): "image/png" | "image/jpeg" | "image/webp" | "image/gif" | null {
+    if (bytes.length >= 8
+        && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47
+        && bytes[4] === 0x0D && bytes[5] === 0x0A && bytes[6] === 0x1A && bytes[7] === 0x0A) {
+      return "image/png";
+    }
+    if (bytes.length >= 3 && bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) {
+      return "image/jpeg";
+    }
+    if (bytes.length >= 6
+        && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38
+        && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) {
+      return "image/gif";
+    }
+    if (bytes.length >= 12
+        && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+        && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+      return "image/webp";
+    }
+    return null;
+  }
+
+  private isValidLogoDataUrl(value: string | null): boolean {
+    if (!value) return true;
+    const match = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/.exec(value.trim());
+    if (!match) return false;
+    try {
+      const bin = atob(match[2].slice(0, 24));
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const detected = this.detectImageFormatFromBytes(bytes);
+      const declared = match[1].toLowerCase() === "jpg" ? "image/jpeg" : `image/${match[1].toLowerCase()}`;
+      return detected === declared;
+    } catch {
+      return false;
+    }
+  }
+
+  async onLogoFileSelected(event: Event, input: HTMLInputElement): Promise<void> {
+    const file = (event.target as HTMLInputElement)?.files?.[0];
+    input.value = "";
+    if (!file) return;
+    this.logoError.set("");
+
+    const normalizedMime = (file.type || "").trim().toLowerCase();
+    const hasValidExt = this.ALLOWED_IMAGE_EXT.test(file.name);
+    if ((normalizedMime && !this.ALLOWED_IMAGE_MIME.has(normalizedMime)) || !hasValidExt) {
+      const msg = "Invalid file type. Only PNG, JPG/JPEG, WebP, or GIF image files are allowed.";
+      this.logoError.set(msg);
+      this.snack.open(msg, "×", { duration: 4000 });
+      return;
+    }
+    if (file.size <= 0 || file.size > 2 * 1024 * 1024) {
+      const msg = "Logo file must be non-empty and 2 MB or smaller.";
+      this.logoError.set(msg);
+      this.snack.open(msg, "×", { duration: 3500 });
+      return;
+    }
+
+    let detectedFormat: "image/png" | "image/jpeg" | "image/webp" | "image/gif" | null = null;
+    try {
+      const headerBuffer = await file.slice(0, 16).arrayBuffer();
+      detectedFormat = this.detectImageFormatFromBytes(new Uint8Array(headerBuffer));
+    } catch {
+      detectedFormat = null;
+    }
+    if (!detectedFormat) {
+      const msg = "Rejected before upload: file contents do not match an allowed image format (PNG, JPEG, WebP, or GIF).";
+      this.logoError.set(msg);
+      this.snack.open(msg, "×", { duration: 4500 });
+      return;
+    }
+    const declaredMimeNormalized = normalizedMime === "image/jpg" ? "image/jpeg" : normalizedMime;
+    if (declaredMimeNormalized && declaredMimeNormalized !== detectedFormat) {
+      const msg = `Rejected before upload: file extension/type (${normalizedMime}) does not match actual image signature (${detectedFormat}).`;
+      this.logoError.set(msg);
+      this.snack.open(msg, "×", { duration: 4500 });
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawDataUrl = typeof reader.result === "string" ? reader.result : "";
+      const img = new Image();
+      img.onload = () => {
+        this.ngZone.run(() => {
+          if (!img.width || !img.height) {
+            const msg = "Rejected before upload: image has invalid dimensions.";
+            this.logoError.set(msg);
+            this.snack.open(msg, "×", { duration: 3500 });
+            return;
+          }
+          const maxW = 240;
+          const maxH = 76;
+          let finalDataUrl = rawDataUrl;
+
+          if (!this.isValidLogoDataUrl(rawDataUrl) || img.width > maxW || img.height > maxH) {
+            const scale = Math.min(1, maxW / img.width, maxH / img.height);
+            const targetW = Math.max(1, Math.round(img.width * scale));
+            const targetH = Math.max(1, Math.round(img.height * scale));
+            const canvas = document.createElement("canvas");
+            canvas.width = targetW;
+            canvas.height = targetH;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) {
+              const msg = "Could not process image in browser.";
+              this.logoError.set(msg);
+              this.snack.open(msg, "×", { duration: 3500 });
+              return;
+            }
+            ctx.clearRect(0, 0, targetW, targetH);
+            ctx.drawImage(img, 0, 0, targetW, targetH);
+            const outputMime = detectedFormat === "image/jpeg" ? "image/jpeg" : "image/png";
+            finalDataUrl = outputMime === "image/jpeg"
+              ? canvas.toDataURL("image/jpeg", 0.9)
+              : canvas.toDataURL("image/png");
+          }
+
+          if (!this.isValidLogoDataUrl(finalDataUrl)) {
+            const msg = "Rejected before upload: processed image failed format validation.";
+            this.logoError.set(msg);
+            this.snack.open(msg, "×", { duration: 4000 });
+            return;
+          }
+          if (finalDataUrl.length > 290_000) {
+            const msg = "Processed logo image is too large. Please try a simpler or smaller image.";
+            this.logoError.set(msg);
+            this.snack.open(msg, "×", { duration: 4000 });
+            return;
+          }
+
+          this.practiceLogo.set(finalDataUrl);
+          this.persistLogo(finalDataUrl, "Practice logo uploaded and saved.");
+        });
+      };
+      img.onerror = () => {
+        this.ngZone.run(() => {
+          const msg = "Could not decode image file. Only genuine PNG, JPEG, WebP, or GIF images are allowed.";
+          this.logoError.set(msg);
+          this.snack.open(msg, "×", { duration: 4000 });
+        });
+      };
+      img.src = rawDataUrl;
+    };
+    reader.onerror = () => {
+      this.ngZone.run(() => {
+        const msg = "Failed to read logo file from disk.";
+        this.logoError.set(msg);
+        this.snack.open(msg, "×", { duration: 3500 });
+      });
+    };
+    reader.readAsDataURL(file);
+  }
+
+  removeLogo(): void {
+    this.logoError.set("");
+    this.practiceLogo.set(null);
+    this.persistLogo(null, "Practice logo removed.");
+  }
+
+  private persistLogo(logoData: string | null, successMsg: string): void {
+    if (logoData && !this.isValidLogoDataUrl(logoData)) {
+      const msg = "Blocked upload: only valid PNG, JPEG, WebP, or GIF images are permitted.";
+      this.logoError.set(msg);
+      this.snack.open(msg, "×", { duration: 4000 });
+      return;
+    }
+    this.savingLogo.set(true);
+    this.http.put<any>(`${environment.apiUrl}/settings`, {
+      practiceLogo: logoData ?? "",
+    }).subscribe({
+      next: res => {
+        this.savingLogo.set(false);
+        if (!res || !("practiceLogo" in res)) {
+          const msg = "Server response is missing practiceLogo support. Restart/rebuild the backend server to save logos.";
+          this.logoError.set(msg);
+          this.snack.open(msg, "×", { duration: 5000 });
+          return;
+        }
+        const savedLogo = res.practiceLogo ?? null;
+        this.practiceLogo.set(savedLogo);
+        this.auth.updatePracticeBranding(res.practiceName, savedLogo);
+        this.auth.loadMe().subscribe({ error: () => {} });
+        this.snack.open(successMsg, "×", { duration: 3000 });
+      },
+      error: err => {
+        this.savingLogo.set(false);
+        const msg = err?.error?.message ?? "Failed to save practice logo.";
+        this.logoError.set(msg);
+        this.snack.open(msg, "×", { duration: 4000 });
+      }
+    });
+  }
+
   save() {
+    const logo = this.practiceLogo();
+    if (logo && !this.isValidLogoDataUrl(logo)) {
+      const msg = "Blocked save: only valid PNG, JPEG, WebP, or GIF images are permitted.";
+      this.logoError.set(msg);
+      this.snack.open(msg, "×", { duration: 4000 });
+      return;
+    }
     this.saving.set(true);
+    this.logoError.set("");
     this.http.put<any>(`${environment.apiUrl}/settings`, {
       practiceName:      this.practiceName,
+      practiceLogo:      logo ?? "",
       minPasswordLength: this.minPassword,
       maxFailedLogins:   this.maxFails,
       idleTimeoutMinutes: this.idleTimeoutMinutes,
@@ -665,9 +952,11 @@ export class SettingsComponent implements OnInit {
       next: res => {
         this.saving.set(false);
         this.practiceName       = res.practiceName;
+        this.practiceLogo.set(res.practiceLogo ?? null);
         this.minPassword        = res.minPasswordLength;
         this.maxFails           = res.maxFailedLogins;
         this.idleTimeoutMinutes = res.idleTimeoutMinutes ?? 60;
+        this.auth.updatePracticeBranding(res.practiceName, res.practiceLogo ?? null);
         this.snack.open("Settings saved.", "×", { duration: 3000 });
         this.auth.loadMe().subscribe();
       },

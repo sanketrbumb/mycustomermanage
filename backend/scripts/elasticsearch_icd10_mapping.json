@@ -1,0 +1,60 @@
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 1
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "code": {
+        "type": "keyword"
+      },
+      "display_code": {
+        "type": "keyword"
+      },
+      "short_description": {
+        "type": "text",
+        "fields": {
+          "keyword": {
+            "type": "keyword"
+          }
+        }
+      },
+      "long_description": {
+        "type": "text",
+        "fields": {
+          "keyword": {
+            "type": "keyword"
+          }
+        }
+      },
+      "search_text": {
+        "type": "text"
+      },
+      "chapter_number": {
+        "type": "byte"
+      },
+      "chapter_name": {
+        "type": "keyword"
+      },
+      "chapter_range": {
+        "type": "keyword"
+      },
+      "category_code": {
+        "type": "keyword"
+      },
+      "nf_exclusion": {
+        "type": "boolean"
+      },
+      "source_fiscal_year": {
+        "type": "keyword"
+      },
+      "source_sheet": {
+        "type": "keyword"
+      },
+      "source_format_review": {
+        "type": "boolean"
+      }
+    }
+  }
+}

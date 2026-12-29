@@ -1,6 +1,7 @@
 package com.yourowncrm.model;
 
 import jakarta.persistence.*;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -21,6 +22,7 @@ public class AppointmentNotes {
 
     @Column(columnDefinition = "TEXT") private String subjective;
     @Column(columnDefinition = "TEXT") private String history;
+    @Column(name = "reason_for_visit", columnDefinition = "TEXT") private String reasonForVisit;
     @Column(columnDefinition = "TEXT") private String objective;
     @Column(name = "allergies_reaction", columnDefinition = "TEXT") private String allergiesReaction;
     @Column(columnDefinition = "TEXT") private String assessment;
@@ -34,6 +36,13 @@ public class AppointmentNotes {
 
     @Column(name = "note_type", nullable = false, length = 64)
     private String noteType = "SOAP";
+
+    @Column(name = "height_in", precision = 6, scale = 2) private BigDecimal heightIn;
+    @Column(name = "weight_lb", precision = 6, scale = 2) private BigDecimal weightLb;
+    @Column(name = "temperature_f", precision = 5, scale = 2) private BigDecimal temperatureF;
+    @Column(name = "blood_pressure", length = 32) private String bloodPressure;
+    @Column(name = "so2", length = 16) private String so2;
+    @Column(name = "bmi", precision = 6, scale = 2) private BigDecimal bmi;
 
     @Column(name = "created_by") private Long createdBy;
     @Column(name = "updated_by") private Long updatedBy;
@@ -52,6 +61,8 @@ public class AppointmentNotes {
     public void setSubjective(String v) { this.subjective = v; }
     public String getHistory() { return history; }
     public void setHistory(String v) { this.history = v; }
+    public String getReasonForVisit() { return reasonForVisit; }
+    public void setReasonForVisit(String v) { this.reasonForVisit = v; }
     public String getObjective() { return objective; }
     public void setObjective(String v) { this.objective = v; }
     public String getAllergiesReaction() { return allergiesReaction; }
@@ -74,6 +85,18 @@ public class AppointmentNotes {
     public void setTherapistInitials(String v) { this.therapistInitials = v; }
     public String getNoteType() { return noteType; }
     public void setNoteType(String v) { this.noteType = v; }
+    public BigDecimal getHeightIn() { return heightIn; }
+    public void setHeightIn(BigDecimal v) { this.heightIn = v; }
+    public BigDecimal getWeightLb() { return weightLb; }
+    public void setWeightLb(BigDecimal v) { this.weightLb = v; }
+    public BigDecimal getTemperatureF() { return temperatureF; }
+    public void setTemperatureF(BigDecimal v) { this.temperatureF = v; }
+    public String getBloodPressure() { return bloodPressure; }
+    public void setBloodPressure(String v) { this.bloodPressure = v; }
+    public String getSo2() { return so2; }
+    public void setSo2(String v) { this.so2 = v; }
+    public BigDecimal getBmi() { return bmi; }
+    public void setBmi(BigDecimal v) { this.bmi = v; }
     public Long getCreatedBy() { return createdBy; }
     public void setCreatedBy(Long v) { this.createdBy = v; }
     public Long getUpdatedBy() { return updatedBy; }

@@ -18,7 +18,13 @@ interface NavGroup { label: string; items: NavItem[]; permissions?: string[]; }
       <!-- ══ TOP HEADER ════════════════════════════════════════ -->
       <header class="top-header">
         <a class="logo" routerLink="/">
-          <div class="logo-icon">✿</div>
+          @if (auth.currentUser()?.practiceLogo) {
+            <img class="logo-img"
+                 [src]="auth.currentUser()!.practiceLogo!"
+                 [alt]="(auth.currentUser()?.practiceName || 'Practice') + ' logo'" />
+          } @else {
+            <div class="logo-icon">✿</div>
+          }
           <span class="logo-text">{{ auth.currentUser()?.practiceName || 'Your Own CRM' }}</span>
         </a>
         <div class="hdr-spacer"></div>
@@ -32,23 +38,33 @@ interface NavGroup { label: string; items: NavItem[]; permissions?: string[]; }
       <div class="body-row">
 
         <!-- ══ SIDEBAR ═══════════════════════════════════════════ -->
-        <nav class="sidebar">
-          @for (group of visibleGroups(); track group.label) {
-            <div class="band-label">{{ group.label }}</div>
-            @for (item of group.items; track item.route) {
-              <a class="nav-item"
-                 [routerLink]="item.route"
-                 routerLinkActive="active">
-                <span class="nav-icon">{{ item.icon }}</span>
-                {{ item.label }}
-              </a>
+        <div class="sidebar-wrap" [class.collapsed]="sidebarCollapsed()">
+          <nav class="sidebar">
+            @for (group of visibleGroups(); track group.label) {
+              <div class="band-label">{{ group.label }}</div>
+              @for (item of group.items; track item.route) {
+                <a class="nav-item"
+                   [routerLink]="item.route"
+                   routerLinkActive="active">
+                  <span class="nav-icon">{{ item.icon }}</span>
+                  {{ item.label }}
+                </a>
+              }
+              <div class="band-divider"></div>
             }
-            <div class="band-divider"></div>
-          }
-        </nav>
+          </nav>
+          <button type="button"
+                  class="sidebar-notch"
+                  (click)="toggleSidebar()"
+                  [attr.aria-expanded]="!sidebarCollapsed()"
+                  [attr.aria-label]="sidebarCollapsed() ? 'Show left panel' : 'Hide left panel'"
+                  [title]="sidebarCollapsed() ? 'Show left panel' : 'Hide left panel'">
+            <span>{{ sidebarCollapsed() ? "›" : "‹" }}</span>
+          </button>
+        </div>
 
         <!-- ══ MAIN CONTENT ══════════════════════════════════════ -->
-        <main class="main" [class.main-compact]="isVisitNotes()">
+        <main class="main" [class.main-compact]="isVisitNotes()" [class.main-sidebar-collapsed]="sidebarCollapsed()">
           <router-outlet/>
         </main>
 
@@ -79,6 +95,15 @@ interface NavGroup { label: string; items: NavItem[]; permissions?: string[]; }
       display: flex; align-items: center; justify-content: center;
       font-size: 16px;
     }
+    .logo-img {
+      height: 38px;
+      max-width: 160px;
+      width: auto;
+      object-fit: contain;
+      border-radius: 6px;
+      display: block;
+      flex-shrink: 0;
+    }
     .logo-text { font-family: var(--font-display); font-size: 18px; color: var(--white); font-weight: 500; }
     .hdr-spacer { flex: 1; }
     .hdr-user { display: flex; align-items: center; gap: 8px; color: var(--white); font-size: 13px; }
@@ -92,14 +117,55 @@ interface NavGroup { label: string; items: NavItem[]; permissions?: string[]; }
     .sign-out:hover { color: var(--white); }
 
     /* Sidebar */
+    .sidebar-wrap {
+      position: relative;
+      display: flex;
+      flex-shrink: 0;
+      height: 100%;
+    }
     .sidebar {
       width: var(--sidebar-w);
+      height: 100%;
       background: var(--white);
       border-right: 1px solid var(--stone-mid);
       display: flex;
       flex-direction: column;
       overflow-y: auto;
       flex-shrink: 0;
+      transition: width .18s ease, border-color .18s ease;
+    }
+    .sidebar-wrap.collapsed .sidebar {
+      width: 0;
+      border-right-color: transparent;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    .sidebar-notch {
+      position: absolute;
+      top: 52px;
+      right: -14px;
+      z-index: 30;
+      width: 14px;
+      height: 48px;
+      padding: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--white);
+      border: 1px solid var(--stone-mid);
+      border-left: none;
+      border-radius: 0 8px 8px 0;
+      color: var(--jade);
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1;
+      cursor: pointer;
+      box-shadow: 2px 1px 6px rgba(26,74,58,.12);
+      transition: background .15s, color .15s;
+    }
+    .sidebar-notch:hover {
+      background: var(--jade-mist);
+      color: var(--jade);
     }
     .band-label {
       font-size: 10px; font-weight: 700;
@@ -125,6 +191,7 @@ interface NavGroup { label: string; items: NavItem[]; permissions?: string[]; }
     /* Main */
     .main { flex: 1; overflow-y: auto; padding: 24px; min-height: 0; }
     .main.main-compact { padding: 4px 14px 8px; }
+    .main.main-compact.main-sidebar-collapsed { padding-left: 20px; }
   `]
 })
 export class ShellComponent implements OnInit {
@@ -186,6 +253,11 @@ export class ShellComponent implements OnInit {
   });
 
   isVisitNotes = signal(false);
+  sidebarCollapsed = signal(false);
+
+  toggleSidebar(): void {
+    this.sidebarCollapsed.update(v => !v);
+  }
 
   constructor(public auth: AuthService, private router: Router, public nav: NavLabelService) {
     this.isVisitNotes.set(this.router.url.includes("/visit-notes"));
@@ -197,6 +269,9 @@ export class ShellComponent implements OnInit {
   ngOnInit() {
     if (this.auth.isLoggedIn()) {
       this.nav.ensureLoaded().subscribe();
+      if (this.auth.currentUser()?.practiceLogo === undefined) {
+        this.auth.loadMe().subscribe({ error: () => {} });
+      }
     }
   }
 }

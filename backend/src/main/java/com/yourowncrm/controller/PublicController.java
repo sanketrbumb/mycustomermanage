@@ -43,6 +43,7 @@ public class PublicController {
                 "slug", "",
                 "found", false,
                 "practiceName", "Your Own CRM",
+                "practiceLogo", "",
                 "baseDomain", baseDomain
             );
         }
@@ -53,18 +54,19 @@ public class PublicController {
             "slug", slug,
             "found", tenant.isPresent(),
             "practiceName", tenant.map(Tenant::getName).orElse("Your Own CRM"),
+            "practiceLogo", tenant.map(Tenant::getLogoUrl).orElse(""),
             "baseDomain", baseDomain
         );
     }
 
-    /** Fetch dynamic practice name by slug for login page */
+    /** Fetch dynamic practice name and logo by slug for login page */
     @GetMapping("/practice-name")
     public Map<String, Object> getPracticeName(@RequestParam String slug) {
         String normalised = normaliseSlug(slug);
-        String name = tenantRepo.findBySlug(normalised)
-                .map(Tenant::getName)
-                .orElse("Your Own CRM");
-        return Map.of("practiceName", name);
+        Optional<Tenant> tenant = tenantRepo.findBySlug(normalised);
+        String name = tenant.map(Tenant::getName).orElse("Your Own CRM");
+        String logo = tenant.map(Tenant::getLogoUrl).orElse("");
+        return Map.of("practiceName", name, "practiceLogo", logo);
     }
 
     /** Converts any user input into a safe org slug */

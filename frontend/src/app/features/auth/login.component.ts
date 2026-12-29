@@ -18,7 +18,13 @@ import { extractSubdomainSlug } from "../../shared/utils/tenant-host.utils";
       <!-- Left brand panel -->
       <div class="brand-panel">
         <div class="brand-content">
-          <div class="brand-logo">✿</div>
+          @if (practiceLogo()) {
+            <div class="brand-logo-wrap">
+              <img class="brand-logo-img" [src]="practiceLogo()!" [alt]="practiceName() + ' logo'" />
+            </div>
+          } @else {
+            <div class="brand-logo">✿</div>
+          }
           <h1>{{ practiceName() }}</h1>
           <p>Wellness Practice Management</p>
           <div class="brand-tagline">Appointments · Billing · Reports</div>
@@ -155,6 +161,21 @@ import { extractSubdomainSlug } from "../../shared/utils/tenant-host.utils";
       color: var(--gold);
       margin-bottom: 20px;
       line-height: 1;
+    }
+    .brand-logo-wrap {
+      margin-bottom: 20px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    .brand-logo-img {
+      max-height: 76px;
+      max-width: 240px;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      border-radius: 10px;
+      display: block;
     }
 
     .brand-content h1 {
@@ -311,6 +332,7 @@ export class LoginComponent {
   loading = signal(false);
   error   = signal("");
   practiceName = signal("Your Own CRM");
+  practiceLogo = signal<string | null>(null);
   subdomainLocked = signal(false);
   tenantNotFound = signal(false);
   currentHost = signal(window.location.host);
@@ -351,6 +373,7 @@ export class LoginComponent {
       slug: string;
       found: boolean;
       practiceName: string;
+      practiceLogo?: string;
       baseDomain: string;
     }>(`${environment.apiUrl}/public/tenant-context?host=${encodeURIComponent(hostname)}`).subscribe({
       next: res => {
@@ -362,6 +385,7 @@ export class LoginComponent {
           this.form.controls.tenantSlug.setValue(res.slug, { emitEvent: false });
           this.tenantNotFound.set(!res.found);
           this.practiceName.set(res.practiceName || "Your Own CRM");
+          this.practiceLogo.set(res.practiceLogo || null);
         } else {
           this.subdomainLocked.set(false);
           this.tenantNotFound.set(false);
@@ -378,16 +402,19 @@ export class LoginComponent {
     const clean = (slug || "").trim();
     if (!clean) {
       this.practiceName.set("Your Own CRM");
+      this.practiceLogo.set(null);
       return;
     }
-    this.http.get<{ practiceName: string }>(
+    this.http.get<{ practiceName: string; practiceLogo?: string }>(
       `${environment.apiUrl}/public/practice-name?slug=${encodeURIComponent(clean)}`
     ).subscribe({
       next: res => {
         this.practiceName.set(res.practiceName || "Your Own CRM");
+        this.practiceLogo.set(res.practiceLogo || null);
       },
       error: () => {
         this.practiceName.set("Your Own CRM");
+        this.practiceLogo.set(null);
       }
     });
   }

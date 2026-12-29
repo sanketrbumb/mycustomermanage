@@ -18,6 +18,9 @@ public class Tenant {
     @Column(nullable = false, unique = true, length = 60)
     private String slug;
 
+    @Column(name = "logo_url", columnDefinition = "TEXT")
+    private String logoUrl;
+
     // Original fields that DataSeeder uses
     @Column(nullable = false, length = 60)
     private String timezone = "America/New_York";
@@ -83,6 +86,9 @@ public class Tenant {
 
     public String  getSlug()                  { return slug; }
     public void    setSlug(String v)          { this.slug = v; }
+
+    public String  getLogoUrl()               { return logoUrl; }
+    public void    setLogoUrl(String v)       { this.logoUrl = v; }
 
     public String  getTimezone()              { return timezone; }
     public void    setTimezone(String v)      { this.timezone = v; }

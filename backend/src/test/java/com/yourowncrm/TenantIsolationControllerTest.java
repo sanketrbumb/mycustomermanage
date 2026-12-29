@@ -620,6 +620,33 @@ class TenantIsolationControllerTest {
 
         assertThrows(org.springframework.web.server.ResponseStatusException.class,
                 () -> reminderAdminController.updateSmsSettings(TOKEN_A, Map.of("smsEnabled", true)));
+
+        // Practice logo validation and persistence scoped to tenant
+        Tenant tenant = new Tenant();
+        tenant.setId(TENANT_A);
+        tenant.setName("Clinic A");
+        when(tenantRepo.findById(TENANT_A)).thenReturn(Optional.of(tenant));
+        when(tenantRepo.save(any(Tenant.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThrows(BusinessException.class, () -> settingsCtrl.updateSettings(
+                TOKEN_A, Map.of("practiceLogo", "data:image/svg+xml;base64,PHN2Zz4=")));
+        // Reject disguised non-PNG content carrying a PNG data URI prefix
+        assertThrows(BusinessException.class, () -> settingsCtrl.updateSettings(
+                TOKEN_A, Map.of("practiceLogo", "data:image/png;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==")));
+
+        String validPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAoMBgQmS3wQAAAAASUVORK5CYII=";
+        Map<String, Object> savedSettings = settingsCtrl.updateSettings(
+                TOKEN_A, Map.of("practiceLogo", validPng));
+        assertEquals(validPng, savedSettings.get("practiceLogo"));
+
+        // Verify PublicController returns practiceLogo for login page branding
+        tenant.setSlug("clinic-a");
+        tenant.setLogoUrl(validPng);
+        when(tenantRepo.findBySlug("clinic-a")).thenReturn(Optional.of(tenant));
+        var publicCtrl = new PublicController(tenantRepo);
+        Map<String, Object> pubRes = publicCtrl.getPracticeName("clinic-a");
+        assertEquals("Clinic A", pubRes.get("practiceName"));
+        assertEquals(validPng, pubRes.get("practiceLogo"));
     }
 
     @Test
@@ -830,9 +857,65 @@ class TenantIsolationControllerTest {
 
         @SuppressWarnings("unchecked")
         List<Map<String, String>> allergies = (List<Map<String, String>>) summary.get("allergies");
-        assertEquals(2, allergies.size());
+        assertEquals(1, allergies.size());
         assertEquals("Penicillin", allergies.get(0).get("text"));
-        assertEquals("Latex", allergies.get(1).get("text"));
+        assertNotEquals("Patient Profile", allergies.get(0).get("source"));
+        assertEquals("Latex", summary.get("latestVisitAllergies"));
+
+        // Reject Chief Complaint exceeding 300 characters to prevent clinical data truncation
+        when(permissionService.has(TENANT_A, 42L, Permission.APPOINTMENT_EDIT_ANY)).thenReturn(true);
+        when(apptRepo.findByIdAndTenantId(100L, TENANT_A)).thenReturn(Optional.of(current));
+        AppointmentNotes oversizedNotes = new AppointmentNotes();
+        oversizedNotes.setAppointmentId(100L);
+        oversizedNotes.setCustomerId(5L);
+        oversizedNotes.setChiefComplaint("x".repeat(301));
+        assertThrows(com.yourowncrm.exception.BusinessException.class,
+                () -> appointmentController.saveNotes(TOKEN_A, 100L, oversizedNotes));
+
+        // Verify Vitals persistence and server-side BMI formula: 703 * weightLb / (heightIn^2)
+        when(notesRepo.findByAppointmentIdAndTenantIdAndCustomerId(100L, TENANT_A, 5L))
+                .thenReturn(Optional.of(currentNotes));
+        when(notesRepo.save(any(AppointmentNotes.class))).thenAnswer(inv -> inv.getArgument(0));
+        AppointmentNotes vitalsReq = new AppointmentNotes();
+        vitalsReq.setAppointmentId(100L);
+        vitalsReq.setCustomerId(5L);
+        vitalsReq.setHeightIn(new java.math.BigDecimal("70"));
+        vitalsReq.setWeightLb(new java.math.BigDecimal("160"));
+        vitalsReq.setTemperatureF(new java.math.BigDecimal("98.6"));
+        vitalsReq.setBloodPressure("120/80");
+        vitalsReq.setSo2("98%");
+        vitalsReq.setBmi(new java.math.BigDecimal("99.99")); // ignored; computed server-side
+        AppointmentNotes savedVitals = appointmentController.saveNotes(TOKEN_A, 100L, vitalsReq);
+        assertEquals(new java.math.BigDecimal("22.96"), savedVitals.getBmi());
+        assertEquals("120/80", savedVitals.getBloodPressure());
+        assertEquals("98%", savedVitals.getSo2());
+
+        // When no visit notes document allergies, fall back to Patient Profile
+        when(notesRepo.findByTenantIdAndCustomerIdOrderByIdDesc(TENANT_A, 5L)).thenReturn(List.of());
+        Map<String, Object> fallbackSummary = appointmentController.getCustomerClinicalSummary(TOKEN_A, 5L, 100L);
+        @SuppressWarnings("unchecked")
+        List<Map<String, String>> fallbackAllergies = (List<Map<String, String>>) fallbackSummary.get("allergies");
+        assertEquals(1, fallbackAllergies.size());
+        assertEquals("Penicillin", fallbackAllergies.get(0).get("text"));
+        assertEquals("Patient Profile", fallbackAllergies.get(0).get("source"));
+
+        // Verify Regular Notes reasonForVisit persistence and clinical summary complaint extraction
+        AppointmentNotes regularReq = new AppointmentNotes();
+        regularReq.setAppointmentId(90L);
+        regularReq.setCustomerId(5L);
+        regularReq.setNoteType("REGULAR");
+        regularReq.setReasonForVisit("Routine follow-up check");
+        when(apptRepo.findByIdAndTenantId(90L, TENANT_A)).thenReturn(Optional.of(prior));
+        when(notesRepo.findByAppointmentIdAndTenantIdAndCustomerId(90L, TENANT_A, 5L))
+                .thenReturn(Optional.of(new AppointmentNotes()));
+        AppointmentNotes savedRegular = appointmentController.saveNotes(TOKEN_A, 90L, regularReq);
+        assertEquals("REGULAR", savedRegular.getNoteType());
+        assertEquals("Routine follow-up check", savedRegular.getReasonForVisit());
+
+        // Verify ICD-10 chronic diagnosis classification helper
+        assertTrue(com.yourowncrm.diagnosis.DiagnosisSearchService.isChronicCode("I10", "Essential hypertension", "Essential (primary) hypertension"));
+        assertTrue(com.yourowncrm.diagnosis.DiagnosisSearchService.isChronicCode("M545", "Chronic low back pain", "Chronic low back pain"));
+        assertFalse(com.yourowncrm.diagnosis.DiagnosisSearchService.isChronicCode("J069", "Acute URI", "Acute upper respiratory infection, unspecified"));
 
         @SuppressWarnings("unchecked")
         Map<String, Object> lastVisit = (Map<String, Object>) summary.get("lastVisitSummary");
